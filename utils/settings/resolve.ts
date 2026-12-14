@@ -1,0 +1,144 @@
+import type { ISettingDef, ISettingValueView } from "threetwo-ui-typings";
+import type { Registry } from "./registry";
+import { decryptSecret, isEncrypted } from "./crypto";
+
+export interface StoredDoc {
+	version: number;
+	values: Record<string, unknown>;
+	/** Per-setting metadata keyed by full setting key, e.g. `{ "a.b": { updatedAt } }`. */
+	meta?: Record<string, unknown>;
+}
+
+const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+const isObj = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Walk `values` by dotted key path, following own properties only. */
+export function getStored(doc: StoredDoc, key: string): unknown {
+	let cur: unknown = doc?.values;
+	for (const part of key.split(".")) {
+		if (!isObj(cur) || !has(cur, part)) return undefined;
+		cur = cur[part];
+	}
+	return cur;
+}
+
+const NONE = Symbol("none");
+
+/** Parse an env string by setting type; NONE when absent or unparseable. */
+function parseEnv(def: ISettingDef, env: NodeJS.ProcessEnv): unknown {
+	if (!def.env) return NONE;
+	const raw = env[def.env];
+	if (raw === undefined || raw === "") return NONE;
+	switch (def.type) {
+		case "number":
+		case "duration": {
+			const n = Number(raw);
+			return Number.isFinite(n) ? n : NONE;
+		}
+		case "boolean": {
+			const v = raw.trim().toLowerCase();
+			if (v === "true" || v === "1") return true;
+			if (v === "false" || v === "0") return false;
+			return NONE;
+		}
+		case "list":
+		case "json":
+			try {
+				const parsed = JSON.parse(raw);
+				if (def.type === "list" && !Array.isArray(parsed)) return NONE;
+				return parsed;
+			} catch {
+				return NONE;
+			}
+		default:
+			return raw;
+	}
+}
+
+const isSet = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
+
+function updatedAt(doc: StoredDoc, key: string): string | undefined {
+	const m = doc.meta && has(doc.meta, key) ? doc.meta[key] : undefined;
+	if (typeof m === "string") return m;
+	if (isObj(m) && typeof m.updatedAt === "string") return m.updatedAt;
+	return undefined;
+}
+
+/** Plaintext of a stored secret, or undefined when absent/undecryptable. Never logs. */
+function storedSecret(stored: unknown, secretKey: Buffer | null): string | undefined {
+	if (typeof stored !== "string" || stored === "") return undefined;
+	if (!isEncrypted(stored)) return stored;
+	if (!secretKey) return undefined;
+	try {
+		return decryptSecret(stored, secretKey);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Resolve every registered setting for display; secrets expose only `{hasValue, source}`. */
+export function resolveAll(
+	reg: Registry,
+	doc: StoredDoc,
+	env: NodeJS.ProcessEnv,
+	secretKey: Buffer | null,
+): Record<string, ISettingValueView> {
+	const out: Record<string, ISettingValueView> = Object.create(null);
+	for (const def of reg.defs) {
+		const stored = getStored(doc, def.key);
+		const at = updatedAt(doc, def.key);
+		const withAt = (v: ISettingValueView): ISettingValueView => (at ? { ...v, updatedAt: at } : v);
+		const envVal = parseEnv(def, env);
+		if (def.type === "secret") {
+			if (isSet(stored)) out[def.key] = withAt({ hasValue: true, source: "db" });
+			else if (envVal !== NONE) out[def.key] = { hasValue: true, source: "env" };
+			else out[def.key] = { hasValue: false, source: "default" };
+			continue;
+		}
+		if (stored !== undefined && stored !== null) {
+			out[def.key] = withAt({ value: stored, source: "db" });
+		} else if (envVal !== NONE) {
+			out[def.key] = { value: envVal, source: "env" };
+		} else if (def.default !== undefined) {
+			out[def.key] = { value: def.default, source: "default" };
+		} else {
+			out[def.key] = { source: "default" };
+		}
+	}
+	return out;
+}
+
+/**
+ * Resolve the requested keys to plaintext for internal consumers.
+ * Keys with no value (or an undecryptable secret) are omitted.
+ * @throws for a key not in the registry.
+ */
+export function resolvePlain(
+	reg: Registry,
+	doc: StoredDoc,
+	env: NodeJS.ProcessEnv,
+	secretKey: Buffer | null,
+	keys: string[],
+): Record<string, unknown> {
+	const out: Record<string, unknown> = Object.create(null);
+	for (const key of keys) {
+		const def = reg.get(key);
+		if (!def) throw new Error(`Unknown setting key "${key}"`);
+		const stored = getStored(doc, key);
+		const envVal = parseEnv(def, env);
+		let value: unknown = undefined;
+		if (def.type === "secret") {
+			value = storedSecret(stored, secretKey);
+			if (value === undefined && envVal !== NONE) value = envVal;
+		} else if (stored !== undefined && stored !== null) {
+			value = stored;
+		} else if (envVal !== NONE) {
+			value = envVal;
+		} else {
+			value = def.default;
+		}
+		if (value !== undefined) out[key] = value;
+	}
+	return { ...out };
+}
