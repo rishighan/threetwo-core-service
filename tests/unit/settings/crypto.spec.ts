@@ -114,4 +114,31 @@ describe("loadSecretKey", () => {
 		expect(loadSecretKey({ userdataDir: dir })).toBeNull();
 		expect(fs.readdirSync(dir)).toEqual([]);
 	});
+	it.each(["EPERM", "ENOTSUP", "EXDEV"])("falls back to exclusive create when link fails with %s", (code) => {
+		const dir = tmp();
+		jest.spyOn(fsMod, "linkSync").mockImplementation(() => {
+			throw Object.assign(new Error("nolink"), { code });
+		});
+		const a = loadSecretKey({ userdataDir: dir })!;
+		expect(a.length).toBe(32);
+		expect(fs.statSync(path.join(dir, ".settings.key")).mode & 0o777).toBe(0o600);
+		expect(fs.readdirSync(dir)).toEqual([".settings.key"]);
+		expect(loadSecretKey({ userdataDir: dir })).toEqual(a);
+	});
+	it("fallback converges on the winner when exclusive create hits EEXIST", () => {
+		const dir = tmp();
+		const winner = key();
+		jest.spyOn(fsMod, "linkSync").mockImplementation(() => {
+			throw Object.assign(new Error("nolink"), { code: "EPERM" });
+		});
+		const realOpen = fs.openSync;
+		jest.spyOn(fsMod, "openSync").mockImplementation(((p: any, f: any, m: any) => {
+			if (String(p).endsWith(".settings.key") && f === "wx") {
+				fs.writeFileSync(path.join(dir, ".settings.key"), winner.toString("base64"));
+			}
+			return realOpen(p, f, m);
+		}) as any);
+		expect(loadSecretKey({ userdataDir: dir })).toEqual(winner);
+		expect(fs.readdirSync(dir)).toEqual([".settings.key"]);
+	});
 });

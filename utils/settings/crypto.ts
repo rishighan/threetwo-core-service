@@ -69,15 +69,44 @@ export function loadSecretKey(opts: {
 			opts.userdataDir,
 			`${KEY_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
 		);
+		const readWinner = (): Buffer | null => {
+			const existing = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64");
+			return existing.length === 32 ? existing : null;
+		};
 		try {
 			fs.writeFileSync(tmp, k.toString("base64"), { mode: 0o600, flag: "wx" });
 			fs.linkSync(tmp, file);
-		} catch (e: any) {
-			if (e?.code === "EEXIST") {
-				const existing = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64");
-				return existing.length === 32 ? existing : null;
+		} catch (e: unknown) {
+			const code = (e as NodeJS.ErrnoException | undefined)?.code;
+			if (code === "EEXIST") return readWinner();
+			if (code === "EPERM" || code === "ENOTSUP" || code === "EXDEV") {
+				// Filesystem without hard links (Docker/FUSE/SMB): exclusive-create the
+				// final path. A concurrent reader could briefly see it empty, but the
+				// creator never overwrites and racers converge via EEXIST.
+				let fd: number;
+				try {
+					fd = fs.openSync(file, "wx", 0o600);
+				} catch (e2: unknown) {
+					if ((e2 as NodeJS.ErrnoException | undefined)?.code === "EEXIST") return readWinner();
+					throw e2;
+				}
+				try {
+					fs.writeFileSync(fd, k.toString("base64"));
+					fs.fsyncSync(fd);
+				} catch (e3: unknown) {
+					// We created the file, so remove the partial key rather than leave it.
+					try {
+						fs.unlinkSync(file);
+					} catch {
+						/* best effort */
+					}
+					throw e3;
+				} finally {
+					fs.closeSync(fd);
+				}
+			} else {
+				throw e;
 			}
-			throw e;
 		} finally {
 			try {
 				fs.unlinkSync(tmp);
