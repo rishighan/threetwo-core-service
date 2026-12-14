@@ -13,9 +13,22 @@ import fs from "fs";
 import path from "path";
 import { maskUri, maskSecretString } from "../utils/settings/mask";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
+import type { ISettingsRegistryResponse, ISettingsValuesResponse } from "threetwo-ui-typings";
+import { registry } from "../utils/settings/registry";
+import { resolveAll, resolvePlain } from "../utils/settings/resolve";
+import { loadSecretKey } from "../utils/settings/crypto";
+import {
+	MongoSettingsStore,
+	SettingsStore,
+	SETTINGS_SCHEMA_VERSION,
+} from "../utils/settings/store";
+import { SettingsV2Model, SettingsAuditModel } from "../models/settingsv2.model";
 const ObjectId = require("mongoose").Types.ObjectId;
 
 export default class SettingsService extends Service {
+	public store: SettingsStore = new MongoSettingsStore(SettingsV2Model, SettingsAuditModel);
+	public secretKey: Buffer | null = null;
+
 	// @ts-ignore
 	public constructor(
 		public broker: ServiceBroker,
@@ -28,6 +41,44 @@ export default class SettingsService extends Service {
 			settings: {},
 			hooks: {},
 			actions: {
+				registry: {
+					rest: "GET /registry",
+					params: {},
+					handler: async (): Promise<ISettingsRegistryResponse> => ({
+						version: SETTINGS_SCHEMA_VERSION,
+						defs: registry.defs,
+					}),
+				},
+				values: {
+					rest: "GET /values",
+					params: {},
+					handler: async (): Promise<ISettingsValuesResponse> => {
+						const doc = await this.store.load();
+						return {
+							version: doc.version,
+							values: resolveAll(registry, doc, process.env, this.secretKey),
+						};
+					},
+				},
+				get: {
+					visibility: "public",
+					params: { keys: { type: "array", items: "string" } },
+					handler: async (
+						ctx: Context<{ keys: string[] }>
+					): Promise<Record<string, unknown>> => {
+						const doc = await this.store.load();
+						try {
+							return resolvePlain(registry, doc, process.env, this.secretKey, ctx.params.keys);
+						} catch (err: any) {
+							// resolvePlain only throws for unknown keys; never echo values.
+							throw new Errors.MoleculerClientError(
+								String(err?.message ?? "Unknown setting key"),
+								400,
+								"UNKNOWN_SETTING_KEY"
+							);
+						}
+					},
+				},
 				getEnvironmentVariables: {
 						rest: "GET /getEnvironmentVariables",
 						params: {},
@@ -250,6 +301,19 @@ export default class SettingsService extends Service {
 						return await Settings.remove({}, (result) => result);
 					},
 				},
+			},
+			started: async () => {
+				try {
+					this.secretKey = loadSecretKey({
+						envKey: process.env.SETTINGS_SECRET_KEY,
+						userdataDir: USERDATA_DIRECTORY,
+					});
+				} catch {
+					this.secretKey = null;
+				}
+				if (!this.secretKey) {
+					this.logger.warn("Settings secret storage unavailable; secrets cannot be stored or decrypted");
+				}
 			},
 			methods: {},
 		});
