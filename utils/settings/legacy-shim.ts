@@ -28,15 +28,19 @@ export function fromLegacySave(
 	for (const f of HOST_FIELDS[settingsKey]) {
 		let v = payload[f];
 		if (!present(v)) continue;
+		if (v === "") {
+			// An empty secret means the user cleared it; other empty strings are ignored.
+			if (SECRET_FIELDS.has(f)) out[`${prefix}.${f}`] = null;
+			continue;
+		}
 		if (f === "port") {
 			v = Number(v);
-			if (v === "" || Number.isNaN(v)) continue;
+			if (Number.isNaN(v)) continue;
 		}
-		if (SECRET_FIELDS.has(f) && v === "") continue;
 		out[`${prefix}.${f}`] = v;
 	}
-	if (settingsKey === "prowlarr" && present(payload.apiKey) && payload.apiKey !== "") {
-		out[`${prefix}.apiKey`] = payload.apiKey;
+	if (settingsKey === "prowlarr" && present(payload.apiKey)) {
+		out[`${prefix}.apiKey`] = payload.apiKey === "" ? null : payload.apiKey;
 	}
 	if (settingsKey === "directConnect") {
 		if (present(payload.hubs)) out[`${prefix}.hubs`] = payload.hubs;
@@ -91,15 +95,14 @@ export function seedChangesFromLegacy(doc: any): Record<string, unknown> {
 	for (const k of ["bittorrent", "directConnect", "prowlarr"] as LegacyKey[]) {
 		const client = src[k]?.client;
 		if (!client) continue;
-		Object.assign(
-			out,
-			fromLegacySave(k, {
+		const mapped = fromLegacySave(k, {
 				...(client.host ?? {}),
 				apiKey: client.apiKey,
 				hubs: client.hubs,
 				airDCPPUserSettings: client.airDCPPUserSettings,
-			})
-		);
+			});
+		// Seeding never clears anything.
+		for (const [key, v] of Object.entries(mapped)) if (v !== null) out[key] = v;
 	}
 	return out;
 }

@@ -25,7 +25,7 @@ import { validatePatch } from "../utils/settings/validate";
 import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers";
 import { toLegacy, fromLegacySave, seedChangesFromLegacy } from "../utils/settings/legacy-shim";
 import { registry } from "../utils/settings/registry";
-import { resolveAll, resolvePlain } from "../utils/settings/resolve";
+import { resolveAll, resolvePlain, StoredDoc } from "../utils/settings/resolve";
 import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
 import {
 	MongoSettingsStore,
@@ -231,12 +231,7 @@ export default class SettingsService extends Service {
 						// Serve from the registry store once it holds data.
 						const stored = await self.store.load();
 						if (stored.version > 0) {
-							const keys = registry.defs
-								.map((d) => d.key)
-								.filter((k) => k.startsWith("acquisition."));
-							const legacyShape: Record<string, any> = toLegacy(
-								resolvePlain(registry, stored, process.env, self.secretKey, keys)
-							);
+							const legacyShape: Record<string, any> = self.legacyView(stored);
 							return settingsKey ? legacyShape[settingsKey] || {} : legacyShape;
 						}
 
@@ -288,12 +283,20 @@ export default class SettingsService extends Service {
 						if (self.secretKey) {
 							const { settingsKey } = ctx.params;
 							if (!["bittorrent", "directConnect", "prowlarr"].includes(settingsKey)) return false;
-							const changes = fromLegacySave(settingsKey as any, ctx.params.settingsPayload ?? {});
-							const current = await self.store.load();
-							await self.applyPatch(current.version, changes);
-							const doc = await self.store.load();
-							const keys = registry.defs.map((d) => d.key).filter((k) => k.startsWith("acquisition."));
-							return toLegacy(resolvePlain(registry, doc, process.env, self.secretKey, keys));
+							const incoming = fromLegacySave(settingsKey as any, ctx.params.settingsPayload ?? {});
+							for (let attempt = 0; ; attempt++) {
+								const current = await self.store.load();
+								// The first store write must carry over the legacy data, or it would vanish.
+								const base = current.version === 0 ? await self.legacySeedChanges() : {};
+								try {
+									await self.applyPatch(current.version, { ...base, ...incoming });
+									break;
+								} catch (err: any) {
+									if (attempt === 0 && err?.type === "VERSION_CONFLICT") continue;
+									throw err;
+								}
+							}
+							return self.legacyView(await self.store.load());
 						}
 						try {
 							let query = {};
@@ -478,15 +481,31 @@ export default class SettingsService extends Service {
 		return { version: doc.version, values };
 	}
 
+	/** Legacy-shaped view of the store; clients with no stored or env value are omitted. */
+	public legacyView(doc: StoredDoc): Record<string, any> {
+		const all = resolveAll(registry, doc, process.env, this.secretKey);
+		const keys = Object.keys(all).filter(
+			(k) => k.startsWith("acquisition.") && all[k].source !== "default"
+		);
+		return toLegacy(resolvePlain(registry, doc, process.env, this.secretKey, keys));
+	}
+
+	/** Valid registry changes from the legacy doc; invalid fields are dropped. */
+	public async legacySeedChanges(): Promise<Record<string, unknown>> {
+		const legacy = await Settings.findOne({}).lean();
+		const changes = seedChangesFromLegacy(legacy);
+		const errors = validatePatch(registry, changes);
+		for (const k of Object.keys(errors)) delete changes[k];
+		return changes;
+	}
+
 	/** One-time import of the legacy collection into the registry store. */
 	public async seedFromLegacy(): Promise<void> {
 		if (!this.secretKey) return;
 		try {
 			const doc = await this.store.load();
 			if (doc.version !== 0) return;
-			const legacy = await Settings.findOne({}).lean();
-			if (!legacy) return;
-			const changes = seedChangesFromLegacy(legacy);
+			const changes = await this.legacySeedChanges();
 			if (!Object.keys(changes).length) return;
 			await this.applyPatch(0, changes);
 		} catch (err: any) {

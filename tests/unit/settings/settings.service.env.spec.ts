@@ -1,7 +1,7 @@
 jest.mock("../../../mixins/db.mixin", () => ({ DbMixin: () => ({}) }));
 jest.mock("../../../models/settings.model", () => ({
 	__esModule: true,
-	default: { findOneAndUpdate: jest.fn().mockResolvedValue({}) },
+	default: { findOneAndUpdate: jest.fn().mockResolvedValue({}), findOne: jest.fn().mockReturnValue({ lean: async () => null }) },
 }));
 
 import { ServiceBroker } from "moleculer";

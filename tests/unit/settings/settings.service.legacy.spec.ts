@@ -9,6 +9,7 @@ jest.mock("../../../models/settings.model", () => ({ __esModule: true, default: 
 import { randomBytes } from "crypto";
 import { ServiceBroker } from "moleculer";
 import SettingsService from "../../../services/settings.service";
+import { VersionConflictError } from "../../../utils/settings/store";
 import { InMemorySettingsStore } from "../../utils/in-memory-settings-store";
 
 const host = { protocol: "http", hostname: "qb.local", port: "8080", username: "u", password: "pw" };
@@ -82,5 +83,70 @@ describe("settings service legacy shim", () => {
 		await broker.call("settings.saveSettings", { settingsKey: "bittorrent", settingsPayload: host });
 		expect(mockLegacy.findOneAndUpdate).toHaveBeenCalled();
 		expect((await store.load()).version).toBe(0);
+	});
+
+	it("seed swallows a version conflict", async () => {
+		const spy = jest.spyOn(store, "apply").mockRejectedValueOnce(new VersionConflictError(1));
+		await expect(service.seedFromLegacy()).resolves.toBeUndefined();
+		spy.mockRestore();
+	});
+
+	it("failed seed then save keeps the other legacy clients' data", async () => {
+		const full = {
+			bittorrent: { client: { host } },
+			directConnect: { client: { host: { ...host, hostname: "dc" }, hubs: ["adcs://hub"] } },
+		};
+		mockLegacy.findOne.mockReturnValue({ lean: async () => full });
+		const spy = jest.spyOn(store, "apply").mockRejectedValueOnce(new Error("db down"));
+		await service.seedFromLegacy();
+		spy.mockRestore();
+		expect((await store.load()).version).toBe(0);
+		await broker.call("settings.saveSettings", {
+			settingsKey: "bittorrent",
+			settingsPayload: { ...host, hostname: "new" },
+		});
+		const out: any = await broker.call("settings.getSettings", {});
+		expect(out.bittorrent.client.host.hostname).toBe("new");
+		expect(out.directConnect.client.hubs).toEqual(["adcs://hub"]);
+		expect(out.directConnect.client.host.hostname).toBe("dc");
+	});
+
+	it("a bad legacy value is dropped from the merge, not fatal", async () => {
+		mockLegacy.findOne.mockReturnValue({
+			lean: async () => ({
+				bittorrent: { client: { host: { ...host, protocol: "gopher" } } },
+				prowlarr: { client: { apiKey: "k" } },
+			}),
+		});
+		await service.seedFromLegacy();
+		const out: any = await broker.call("settings.getSettings", {});
+		expect(out.prowlarr.client.apiKey).toBe("k");
+	});
+
+	it("store mode omits unconfigured clients", async () => {
+		await broker.call("settings.saveSettings", { settingsKey: "bittorrent", settingsPayload: host });
+		const out: any = await broker.call("settings.getSettings", {});
+		expect(out.bittorrent).toBeDefined();
+		expect(out.prowlarr).toBeUndefined();
+		expect(out.directConnect).toBeUndefined();
+		expect(await broker.call("settings.getSettings", { settingsKey: "prowlarr" })).toEqual({});
+	});
+
+	it("an empty password clears the stored secret", async () => {
+		await broker.call("settings.saveSettings", { settingsKey: "bittorrent", settingsPayload: host });
+		await broker.call("settings.saveSettings", { settingsKey: "bittorrent", settingsPayload: { ...host, password: "" } });
+		const out: any = await broker.call("settings.getSettings", { settingsKey: "bittorrent" });
+		expect(out.client.host.password).toBeUndefined();
+	});
+
+	it("saveSettings retries once on a version conflict", async () => {
+		const real = store.apply.bind(store);
+		const spy = jest.spyOn(store, "apply").mockImplementationOnce(async () => {
+			throw new VersionConflictError(0);
+		});
+		await broker.call("settings.saveSettings", { settingsKey: "bittorrent", settingsPayload: host });
+		expect(spy).toHaveBeenCalledTimes(2);
+		expect((await store.load()).version).toBe(1);
+		void real;
 	});
 });
