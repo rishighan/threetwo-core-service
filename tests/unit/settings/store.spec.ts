@@ -1,9 +1,37 @@
 import { InMemorySettingsStore } from "../../utils/in-memory-settings-store";
-import { MongoSettingsStore, VersionConflictError } from "../../../utils/settings/store";
+import { MongoSettingsStore, VersionConflictError, assertNoOverlap } from "../../../utils/settings/store";
 
 const at = new Date("2026-01-01T00:00:00Z");
 
+const overlaps: [string, Record<string, unknown>, string[]][] = [
+	["prefix within set", { "a.b": 1, "a.b.c": 2 }, []],
+	["same key in set and unset", { a: 1 }, ["a"]],
+	["set parent, unset child", { a: 1 }, ["a.b"]],
+	["set child, unset parent", { "a.b": 1 }, ["a"]],
+	["prefix within unset", {}, ["a", "a.b"]],
+];
+
+describe("assertNoOverlap", () => {
+	it("rejects equal and dot-prefix keys, naming only keys", () => {
+		expect(() => assertNoOverlap(["a.b", "a.b.c"], [])).toThrow(/a\.b.*a\.b\.c/);
+		expect(() => assertNoOverlap(["a"], ["a"])).toThrow();
+	});
+	it("accepts non-prefix siblings", () => {
+		expect(() => assertNoOverlap(["a.b"], ["a.bc"])).not.toThrow();
+		expect(() => assertNoOverlap(["a.bc", "a.b"], [])).not.toThrow();
+	});
+});
+
 describe("InMemorySettingsStore", () => {
+	it.each(overlaps)("rejects overlap: %s", async (_n, set, unset) => {
+		const s = new InMemorySettingsStore();
+		await expect(s.apply(0, set, unset, at)).rejects.toThrow(/overlapping/);
+	});
+	it("accepts non-prefix siblings", async () => {
+		const s = new InMemorySettingsStore();
+		await s.apply(0, { "a.bc": 1 }, [], at);
+		await expect(s.apply(1, { "a.b": 1 }, ["a.bc"], at)).resolves.toMatchObject({ version: 2 });
+	});
 	it("loads an empty doc when fresh", async () => {
 		const s = new InMemorySettingsStore();
 		expect(await s.load()).toEqual({ version: 0, values: {} });
@@ -85,6 +113,17 @@ describe("MongoSettingsStore", () => {
 		const { store, model } = mk(async () => null);
 		model.findOne.mockResolvedValue({ version: 7, values: {} } as any);
 		await expect(store.apply(2, { a: 1 }, [], at)).rejects.toBeInstanceOf(VersionConflictError);
+		await expect(store.apply(2, { a: 1 }, [], at)).rejects.toMatchObject({ currentVersion: 7 });
+	});
+	it.each(overlaps)("rejects overlap before touching the db: %s", async (_n, set, unset) => {
+		const { store, model } = mk();
+		await expect(store.apply(0, set, unset, at)).rejects.toThrow(/overlapping/);
+		expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+	});
+	it("accepts non-prefix siblings", async () => {
+		const { store, model } = mk();
+		await store.apply(1, { "a.b": 1 }, ["a.bc"], at);
+		expect(model.findOneAndUpdate).toHaveBeenCalledTimes(1);
 	});
 	it("rejects dangerous keys before touching the db", async () => {
 		const { store, model } = mk();

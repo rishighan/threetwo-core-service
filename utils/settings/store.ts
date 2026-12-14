@@ -34,6 +34,26 @@ export function assertSafeKey(key: string): void {
 	}
 }
 
+/**
+ * Reject set/unset key lists where two keys are equal or one is a dot-prefix of
+ * another (`a.b` vs `a.b.c`; `a.bc` is not a prefix of `a.b`). Mongo fails such
+ * updates with a raw path-conflict error.
+ */
+export function assertNoOverlap(setKeys: string[], unsetKeys: string[]): void {
+	const all = [...setKeys, ...unsetKeys];
+	for (let i = 0; i < all.length; i++) {
+		for (let j = i + 1; j < all.length; j++) {
+			const a = all[i];
+			const b = all[j];
+			if (a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`)) {
+				throw new Error(
+					`Invalid settings update: overlapping keys ${JSON.stringify(a)} and ${JSON.stringify(b)}`
+				);
+			}
+		}
+	}
+}
+
 export const SETTINGS_DOC_ID = "app";
 export const SETTINGS_SCHEMA_VERSION = 1;
 
@@ -53,6 +73,7 @@ export class MongoSettingsStore implements SettingsStore {
 	): Promise<StoredDoc> {
 		Object.keys(set).forEach(assertSafeKey);
 		unset.forEach(assertSafeKey);
+		assertNoOverlap(Object.keys(set), unset);
 
 		const $set: Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(set)) {

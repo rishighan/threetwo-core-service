@@ -1,5 +1,5 @@
 import type { StoredDoc } from "../../utils/settings/resolve";
-import { SettingsStore, VersionConflictError, assertSafeKey } from "../../utils/settings/store";
+import { SettingsStore, VersionConflictError, assertSafeKey, assertNoOverlap } from "../../utils/settings/store";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -20,6 +20,7 @@ export class InMemorySettingsStore implements SettingsStore {
 	): Promise<StoredDoc> {
 		Object.keys(set).forEach(assertSafeKey);
 		unset.forEach(assertSafeKey);
+		assertNoOverlap(Object.keys(set), unset);
 		if (baseVersion !== this.doc.version) throw new VersionConflictError(this.doc.version);
 
 		const next = clone(this.doc);
