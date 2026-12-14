@@ -57,14 +57,14 @@ describe("airdcpp.getHubs without host", () => {
 		broker.createService(AirDCPPService);
 		await broker.start();
 		const res = await broker.call("airdcpp.getHubs", {});
-		expect(resolve).toHaveBeenCalledWith(expect.anything(), undefined);
+		expect(resolve).toHaveBeenCalledWith(expect.anything());
 		expect(res).toEqual([{ id: 1 }]);
 		await broker.stop();
 	});
 });
 
 describe("socket.search params", () => {
-	it("declares config optional", () => {
+	it("declares no client-controllable config param", () => {
 		jest.resetModules();
 		jest.doMock("../../../config/redis.config", () => ({ pubClient: {}, subClient: {} }));
 		jest.doMock("@socket.io/redis-adapter", () => ({ createAdapter: jest.fn() }));
@@ -72,7 +72,8 @@ describe("socket.search params", () => {
 		const SocketService = require("../../../services/socket.service").default;
 		const broker = new ServiceBroker({ logger: false });
 		const svc: any = broker.createService(SocketService);
-		expect(svc.schema.actions.search.params.config).toEqual({ type: "object", optional: true });
+		expect(svc.schema.actions.search.params.config).toBeUndefined();
+		expect(svc.schema.actions.listenFileProgress.params.config).toBeUndefined();
 	});
 });
 
@@ -115,7 +116,7 @@ describe("service wiring", () => {
 		broker.createService(S);
 		await broker.start();
 		expect(await broker.call("airdcpp.initialize", {})).toBe("connected");
-		expect(m.resolve).toHaveBeenCalledWith(expect.anything(), undefined);
+		expect(m.resolve).toHaveBeenCalledWith(expect.anything());
 		expect(m.Ctor).toHaveBeenCalledWith(expect.objectContaining({ hostname: "h:1" }));
 		await broker.stop();
 	});
@@ -149,7 +150,7 @@ describe("service wiring", () => {
 		const get = jest.fn().mockResolvedValue([]);
 		m.Ctor.mockImplementation(() => ({ connect: m.connect, post: m.post, get }));
 		await broker.call("airdcpp.search", { dcppSearchQuery: { q: "x" } });
-		expect(m.resolve).toHaveBeenCalledWith(expect.anything(), undefined);
+		expect(m.resolve).toHaveBeenCalledWith(expect.anything());
 		await broker.stop();
 	});
 

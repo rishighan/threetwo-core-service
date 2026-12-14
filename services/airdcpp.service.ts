@@ -37,7 +37,7 @@ export default class AirDCPPService extends Service {
 					) => {
 						// Settings / not-configured errors must surface, not be swallowed.
 						const { hostname, protocol, port, username, password } =
-							await resolveAirDCPPHost(this.broker, ctx.params.host);
+							await resolveAirDCPPHost(this.broker);
 						try {
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
@@ -68,7 +68,7 @@ export default class AirDCPPService extends Service {
 					) => {
 						try {
 							const { hostname, port, protocol, username, password } =
-								await resolveAirDCPPHost(this.broker, ctx.params.host);
+								await resolveAirDCPPHost(this.broker);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,
@@ -100,7 +100,7 @@ export default class AirDCPPService extends Service {
 						try {
 							const { dcppSearchQuery } = ctx.params;
 							const { hostname, port, protocol, username, password } =
-								await resolveAirDCPPHost(this.broker, ctx.params.host);
+								await resolveAirDCPPHost(this.broker);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,

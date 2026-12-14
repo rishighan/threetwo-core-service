@@ -58,6 +58,7 @@ import klaw from "klaw";
 import path from "path";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
 import AirDCPPSocket from "../shared/airdcpp.socket";
+import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { importComicViaGraphQL } from "../utils/import.graphql.utils";
 import { getImportStatistics as getImportStats } from "../utils/import.utils";
 
@@ -1647,17 +1648,21 @@ export default class ImportService extends Service {
 					handler: async (
 						ctx: Context<{
 							comicObjectId: string;
-							config: any;
 						}>
 					) => {
 						try {
 							// 1. Get the comic object Id
-							const { config } = ctx.params;
 							const comicObject = await Comic.findById(
 								new ObjectId(ctx.params.comicObjectId)
 							);
-							// 2. Init AirDC++
-							const ADCPPSocket = new AirDCPPSocket(config);
+							// 2. Init AirDC++ (credentials always come from settings)
+							const h = await resolveAirDCPPHost(this.broker);
+							const ADCPPSocket = new AirDCPPSocket({
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							});
 							await ADCPPSocket.connect();
 							// 3. Get the bundles for the comic object
 							if (comicObject) {

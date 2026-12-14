@@ -23,6 +23,7 @@ import type {
 import { validatePatch } from "../utils/settings/validate";
 import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers";
 import { toLegacy, fromLegacySave, seedChangesFromLegacy } from "../utils/settings/legacy-shim";
+import { maskSecrets } from "../utils/settings/mask-secrets";
 import { registry } from "../utils/settings/registry";
 import { resolveAll, resolvePlain, StoredDoc } from "../utils/settings/resolve";
 import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
@@ -34,28 +35,6 @@ import {
 } from "../utils/settings/store";
 import { SettingsV2Model, SettingsAuditModel } from "../models/settingsv2.model";
 const ObjectId = require("mongoose").Types.ObjectId;
-
-const SECRET_KEY_RE = /(password|apikey|token|secret)/i;
-
-/** Replace every password/apiKey/token/secret value, at any depth, with `{ hasValue }`. */
-export function maskSecrets(value: any): any {
-	if (Array.isArray(value)) return value.map(maskSecrets);
-	if (value && typeof value === "object") {
-		// Leave ObjectIds, Dates and other non-plain values to serialise as they do today.
-		if (value instanceof Date || typeof value.toHexString === "function") return value;
-		const plain = typeof value.toObject === "function" ? value.toObject() : value;
-		const out: Record<string, any> = {};
-		for (const [k, v] of Object.entries(plain)) {
-			if (SECRET_KEY_RE.test(k)) {
-				const has =
-					v !== null && v !== undefined && v !== "" && !(typeof v === "object" && Object.keys(v as object).length === 0);
-				out[k] = { hasValue: has };
-			} else out[k] = maskSecrets(v);
-		}
-		return out;
-	}
-	return value;
-}
 
 export default class SettingsService extends Service {
 	public store: SettingsStore = new MongoSettingsStore(SettingsV2Model, SettingsAuditModel);

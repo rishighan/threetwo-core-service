@@ -928,7 +928,7 @@ export const typeDefs = gql`
 		port: String
 		protocol: String
 		username: String
-		password: String
+		passwordSet: Boolean
 	}
 
 	input HostInput {
@@ -961,7 +961,7 @@ export const typeDefs = gql`
 
 	type ProwlarrClient {
 		host: HostConfig
-		apiKey: String
+		apiKeySet: Boolean
 	}
 
 	type ProwlarrSettings {

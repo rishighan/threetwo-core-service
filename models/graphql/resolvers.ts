@@ -11,6 +11,7 @@
  */
 
 import Comic, { MetadataSource } from "../comic.model";
+import { toGraphQLSettings } from "../../utils/settings/mask-secrets";
 import UserPreferences, {
 	ConflictResolutionStrategy,
 } from "../userpreferences.model";
@@ -838,7 +839,9 @@ export const resolvers = {
 			try {
 				const broker = context?.broker;
 				if (!broker) throw new Error("Broker not available in context");
-				return await broker.call("settings.getSettings", settingsKey ? { settingsKey } : {});
+				return toGraphQLSettings(
+					await broker.call("settings.getSettings", settingsKey ? { settingsKey } : {})
+				);
 			} catch (error) {
 				console.error("Error fetching settings:", error);
 				throw new Error(`Failed to fetch settings: ${error.message}`);
@@ -853,7 +856,8 @@ export const resolvers = {
 			try {
 				const broker = context?.broker;
 				if (!broker) throw new Error("Broker not available in context");
-				return await broker.call("airdcpp.getHubs", { host });
+				// Credentials always come from settings; the client-supplied host is ignored.
+				return await broker.call("airdcpp.getHubs", {});
 			} catch (error) {
 				console.error("Error fetching hubs:", error);
 				throw new Error(`Failed to fetch hubs: ${error.message}`);
@@ -868,7 +872,7 @@ export const resolvers = {
 			try {
 				const broker = context?.broker;
 				if (!broker) throw new Error("Broker not available in context");
-				return await broker.call("library.getBundles", { comicObjectId, config });
+				return await broker.call("library.getBundles", { comicObjectId });
 			} catch (error) {
 				console.error("Error fetching bundles:", error);
 				throw new Error(`Failed to fetch bundles: ${error.message}`);

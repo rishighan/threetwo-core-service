@@ -132,24 +132,20 @@ export default class SocketService extends Service {
 				search: {
 					params: {
 						query: "object",
-						config: { type: "object", optional: true },
 					},
 					async handler(ctx) {
 						const { query, namespace } = ctx.params;
 						const namespacedInstance = this.io.of(namespace || "/");
-						let config = ctx.params.config;
 						let ADCPPSocket: AirDCPPSocket;
 						try {
-							if (!config) {
-								// Credentials omitted by the client: read them from settings.
-								const h = await resolveAirDCPPHost(this.broker);
-								config = {
-									protocol: h.protocol,
-									hostname: `${h.hostname}:${h.port}`,
-									username: h.username,
-									password: h.password,
-								};
-							}
+							// Credentials always come from settings; a client-supplied config is ignored.
+							const h = await resolveAirDCPPHost(this.broker);
+							const config = {
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							};
 							ADCPPSocket = new AirDCPPSocket(config);
 							await ADCPPSocket.connect();
 							const instance = await ADCPPSocket.post(
@@ -258,23 +254,19 @@ export default class SocketService extends Service {
 						const {
 							searchInstanceId,
 							resultId,
-							config,
 							comicObjectId,
 							name,
 							size,
 							type,
 						} = ctx.params;
-						let downloadConfig = config;
-						if (!downloadConfig) {
-							// Credentials omitted by the client: read them from settings.
-							const h = await resolveAirDCPPHost(this.broker);
-							downloadConfig = {
-								protocol: h.protocol,
-								hostname: `${h.hostname}:${h.port}`,
-								username: h.username,
-								password: h.password,
-							};
-						}
+						// Credentials always come from settings; a client-supplied config is ignored.
+						const h = await resolveAirDCPPHost(this.broker);
+						const downloadConfig = {
+							protocol: h.protocol,
+							hostname: `${h.hostname}:${h.port}`,
+							username: h.username,
+							password: h.password,
+						};
 						const ADCPPSocket = new AirDCPPSocket(downloadConfig);
 						try {
 							await ADCPPSocket.connect();
@@ -347,14 +339,19 @@ export default class SocketService extends Service {
 				},
 
 				listenFileProgress: {
-					params: { config: "object", namespace: "string" },
-					async handler(
-						ctx: SocketCtx<{ config: any; namespace: string }>
-					) {
-						const { config, namespace } = ctx.params;
+					params: { namespace: "string" },
+					async handler(ctx: SocketCtx<{ namespace: string }>) {
+						const { namespace } = ctx.params;
 						const namespacedInstance = this.io.of(namespace || "/");
-						const ADCPPSocket = new AirDCPPSocket(config);
 						try {
+							// Credentials always come from settings; a client-supplied config is ignored.
+							const h = await resolveAirDCPPHost(this.broker);
+							const ADCPPSocket = new AirDCPPSocket({
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							});
 							// Connect once
 							await ADCPPSocket.connect();
 							await ADCPPSocket.addListener(
