@@ -4,8 +4,9 @@ import { decryptSecret, isEncrypted } from "./crypto";
 
 export interface StoredDoc {
 	version: number;
+	schemaVersion?: number;
 	values: Record<string, unknown>;
-	/** Per-setting metadata keyed by full setting key, e.g. `{ "a.b": { updatedAt } }`. */
+	/** Per-setting metadata nested by key path like `values`, e.g. `{ a: { b: { updatedAt } } }`. */
 	meta?: Record<string, unknown>;
 }
 
@@ -15,7 +16,11 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 
 /** Walk `values` by dotted key path, following own properties only. */
 export function getStored(doc: StoredDoc, key: string): unknown {
-	let cur: unknown = doc?.values;
+	return walk(doc?.values, key);
+}
+
+function walk(root: unknown, key: string): unknown {
+	let cur: unknown = root;
 	for (const part of key.split(".")) {
 		if (!isObj(cur) || !has(cur, part)) return undefined;
 		cur = cur[part];
@@ -56,10 +61,11 @@ function parseEnv(def: ISettingDef, env: NodeJS.ProcessEnv): unknown {
 	}
 }
 
-const isSet = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
+/** A stored secret is only valid as an `enc:v1:` token; anything else is corrupt and ignored. */
+const hasStoredSecret = (v: unknown): boolean => isEncrypted(v);
 
 function updatedAt(doc: StoredDoc, key: string): string | undefined {
-	const m = doc.meta && has(doc.meta, key) ? doc.meta[key] : undefined;
+	const m = walk(doc.meta, key);
 	if (typeof m === "string") return m;
 	if (isObj(m) && typeof m.updatedAt === "string") return m.updatedAt;
 	return undefined;
@@ -67,8 +73,7 @@ function updatedAt(doc: StoredDoc, key: string): string | undefined {
 
 /** Plaintext of a stored secret, or undefined when absent/undecryptable. Never logs. */
 function storedSecret(stored: unknown, secretKey: Buffer | null): string | undefined {
-	if (typeof stored !== "string" || stored === "") return undefined;
-	if (!isEncrypted(stored)) return stored;
+	if (!isEncrypted(stored)) return undefined;
 	if (!secretKey) return undefined;
 	try {
 		return decryptSecret(stored, secretKey);
@@ -91,7 +96,7 @@ export function resolveAll(
 		const withAt = (v: ISettingValueView): ISettingValueView => (at ? { ...v, updatedAt: at } : v);
 		const envVal = parseEnv(def, env);
 		if (def.type === "secret") {
-			if (isSet(stored)) out[def.key] = withAt({ hasValue: true, source: "db" });
+			if (hasStoredSecret(stored)) out[def.key] = withAt({ hasValue: true, source: "db" });
 			else if (envVal !== NONE) out[def.key] = { hasValue: true, source: "env" };
 			else out[def.key] = { hasValue: false, source: "default" };
 			continue;

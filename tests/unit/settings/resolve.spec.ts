@@ -33,7 +33,7 @@ describe("resolveAll precedence", () => {
 		expect(r["s.list"]).toEqual({ value: ["a", "b"], source: "env" });
 	});
 	it("db beats env, reading nested values; updatedAt from meta", () => {
-		const r = resolveAll(reg, doc({ s: { str: "dbv", num: 9 } }, { "s.str": { updatedAt: "2026-01-01T00:00:00Z" } }), { E_STR: "x" }, key);
+		const r = resolveAll(reg, doc({ s: { str: "dbv", num: 9 } }, { s: { str: { updatedAt: "2026-01-01T00:00:00Z" } } }), { E_STR: "x" }, key);
 		expect(r["s.str"]).toEqual({ value: "dbv", source: "db", updatedAt: "2026-01-01T00:00:00Z" });
 		expect(r["s.num"]).toEqual({ value: 9, source: "db" });
 	});
@@ -67,6 +67,19 @@ describe("secrets", () => {
 		expect(resolveAll(reg, stored, {}, null)["sec.token"]).toEqual({ hasValue: true, source: "db" });
 		expect(resolvePlain(reg, stored, {}, null, ["sec.token"])).toEqual({});
 		expect(resolvePlain(reg, stored, { E_SEC: "envv" }, null, ["sec.token"])).toEqual({ "sec.token": "envv" });
+	});
+	it("unprefixed stored secret is ignored by both and falls back to env", () => {
+		const raw = doc({ sec: { token: "PLAINLEAK" } });
+		const env = { E_SEC: "envv" };
+		expect(resolvePlain(reg, raw, env, key, ["sec.token"])).toEqual({ "sec.token": "envv" });
+		expect(resolveAll(reg, raw, env, key)["sec.token"]).toEqual({ hasValue: true, source: "env" });
+		expect(JSON.stringify(resolveAll(reg, raw, env, key))).not.toContain("PLAINLEAK");
+		expect(resolvePlain(reg, raw, {}, key, ["sec.token"])).toEqual({});
+		expect(resolveAll(reg, raw, {}, key)["sec.token"]).toEqual({ hasValue: false, source: "default" });
+	});
+	it("decrypt failure falls back to env value", () => {
+		const bad = doc({ sec: { token: "enc:v1:AAAA:BBBB:CCCC" } });
+		expect(resolvePlain(reg, bad, { E_SEC: "envv" }, key, ["sec.token"])).toEqual({ "sec.token": "envv" });
 	});
 	it("decrypt failure does not leak and falls back", () => {
 		const bad = doc({ sec: { token: "enc:v1:AAAA:BBBB:CCCC" } });
