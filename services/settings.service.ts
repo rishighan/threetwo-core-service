@@ -13,13 +13,23 @@ import fs from "fs";
 import path from "path";
 import { maskUri, maskSecretString } from "../utils/settings/mask";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
-import type { ISettingsRegistryResponse, ISettingsValuesResponse } from "threetwo-ui-typings";
+import type {
+	ISettingsRegistryResponse,
+	ISettingsValuesResponse,
+	ISettingsPatchRequest,
+	ISettingsPatchResponse,
+	ISettingsTestRequest,
+	ISettingsTestResponse,
+} from "threetwo-ui-typings";
+import { validatePatch } from "../utils/settings/validate";
+import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers";
 import { registry } from "../utils/settings/registry";
 import { resolveAll, resolvePlain } from "../utils/settings/resolve";
-import { loadSecretKey } from "../utils/settings/crypto";
+import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
 import {
 	MongoSettingsStore,
 	SettingsStore,
+	VersionConflictError,
 	SETTINGS_SCHEMA_VERSION,
 } from "../utils/settings/store";
 import { SettingsV2Model, SettingsAuditModel } from "../models/settingsv2.model";
@@ -28,6 +38,7 @@ const ObjectId = require("mongoose").Types.ObjectId;
 export default class SettingsService extends Service {
 	public store: SettingsStore = new MongoSettingsStore(SettingsV2Model, SettingsAuditModel);
 	public secretKey: Buffer | null = null;
+	private testHandlers: Record<string, TestHandler> = {};
 
 	// @ts-ignore
 	public constructor(
@@ -58,6 +69,104 @@ export default class SettingsService extends Service {
 							version: doc.version,
 							values: resolveAll(registry, doc, process.env, this.secretKey),
 						};
+					},
+				},
+				patch: {
+					rest: "POST /patch",
+					params: {
+						baseVersion: { type: "number", integer: true, min: 0 },
+						changes: { type: "object" },
+					},
+					handler: async (
+						ctx: Context<ISettingsPatchRequest>
+					): Promise<ISettingsPatchResponse> => {
+						const { baseVersion, changes } = ctx.params;
+						const errors = validatePatch(registry, changes);
+						if (!this.secretKey) {
+							for (const [k, v] of Object.entries(changes)) {
+								if (registry.get(k)?.type === "secret" && v !== null && !errors[k]) {
+									errors[k] = "secret storage unavailable";
+								}
+							}
+						}
+						if (Object.keys(errors).length) {
+							throw new Errors.MoleculerClientError(
+								"Invalid settings",
+								422,
+								"VALIDATION_ERROR",
+								{ errors }
+							);
+						}
+						const set: Record<string, unknown> = {};
+						const unset: string[] = [];
+						for (const [k, v] of Object.entries(changes)) {
+							if (v === null) unset.push(k);
+							else if (registry.get(k)!.type === "secret") {
+								set[k] = encryptSecret(v as string, this.secretKey!);
+							} else set[k] = v;
+						}
+						const at = new Date();
+						let doc;
+						try {
+							doc = await this.store.apply(baseVersion, set, unset, at);
+						} catch (err: any) {
+							if (err instanceof VersionConflictError) {
+								throw new Errors.MoleculerClientError(
+									"Settings were changed by someone else",
+									409,
+									"VERSION_CONFLICT",
+									{ currentVersion: err.currentVersion }
+								);
+							}
+							throw err;
+						}
+						const keys = Object.keys(changes);
+						await this.store.audit([
+							...Object.keys(set).map((key) => ({ key, action: "set" as const, at })),
+							...unset.map((key) => ({ key, action: "reset" as const, at })),
+						]);
+						const all = resolveAll(registry, doc, process.env, this.secretKey);
+						const values: ISettingsPatchResponse["values"] = {};
+						for (const k of keys) values[k] = all[k];
+						this.broker.emit("settings.changed", { keys, version: doc.version });
+						return { version: doc.version, values };
+					},
+				},
+				test: {
+					rest: "POST /test",
+					params: {
+						group: { type: "string" },
+						overrides: { type: "object", optional: true },
+					},
+					handler: async (ctx: Context<ISettingsTestRequest>): Promise<ISettingsTestResponse> => {
+						const { group, overrides = {} } = ctx.params;
+						const defs = registry.defs.filter((d) => d.group === group);
+						const testId = defs.find((d) => d.test)?.test;
+						if (!Object.keys(this.testHandlers).length) this.testHandlers = createTestHandlers(this.broker);
+						const handler = testId ? this.testHandlers[testId] : undefined;
+						if (!testId || !handler) {
+							throw new Errors.MoleculerClientError(
+								"This group has no connection test",
+								422,
+								"VALIDATION_ERROR",
+								{ errors: { group: "no test available" } }
+							);
+						}
+						const errors = validatePatch(registry, overrides);
+						for (const k of Object.keys(overrides)) {
+							if (!errors[k] && registry.get(k)?.group !== group) errors[k] = "not in this group";
+						}
+						if (Object.keys(errors).length) {
+							throw new Errors.MoleculerClientError("Invalid settings", 422, "VALIDATION_ERROR", { errors });
+						}
+						const doc = await this.store.load();
+						const keys = defs.filter((d) => d.test === testId).map((d) => d.key);
+						const merged = resolvePlain(registry, doc, process.env, this.secretKey, keys);
+						for (const [k, v] of Object.entries(overrides)) {
+							if (v === null) delete merged[k];
+							else merged[k] = v;
+						}
+						return handler(merged);
 					},
 				},
 				get: {
