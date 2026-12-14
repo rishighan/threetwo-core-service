@@ -109,6 +109,7 @@ describe("real registry", () => {
 		expect(d("network.tor.proxy")).toMatchObject({ apply: "restart", default: "" });
 	});
 	it("acquisition types", () => {
+		expect(d("acquisition.prowlarr.indexerIds").default).toEqual([]);
 		expect(d("acquisition.airdcpp.hubs").type).toBe("list");
 		expect(d("acquisition.airdcpp.userSettings").type).toBe("json");
 	});

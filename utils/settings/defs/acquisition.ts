@@ -51,6 +51,7 @@ export const acquisitionDefs: ISettingDef[] = [
 		label: "Indexer IDs",
 		help: "Prowlarr indexers to search. Leave empty to search all.",
 		type: "list",
+		default: [],
 		apply: "live",
 	},
 	...connection("acquisition.airdcpp", "Acquisition/AirDC++", 5600, "userpass"),
