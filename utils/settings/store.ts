@@ -1,0 +1,104 @@
+import type { StoredDoc } from "./resolve";
+
+export class VersionConflictError extends Error {
+	currentVersion: number;
+	constructor(currentVersion: number) {
+		super(`Settings version conflict (current version ${currentVersion})`);
+		this.name = "VersionConflictError";
+		this.currentVersion = currentVersion;
+	}
+}
+
+export interface SettingsStore {
+	load(): Promise<StoredDoc>;
+	apply(
+		baseVersion: number,
+		set: Record<string, unknown>,
+		unset: string[],
+		at: Date
+	): Promise<StoredDoc>;
+	audit(entries: { key: string; action: "set" | "reset"; at: Date }[]): Promise<void>;
+}
+
+const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Reject keys that are unsafe as a Mongo update path or as a JS property path. */
+export function assertSafeKey(key: string): void {
+	if (typeof key !== "string" || key.length === 0) {
+		throw new Error("Invalid settings key: empty");
+	}
+	for (const seg of key.split(".")) {
+		if (seg.length === 0 || seg.startsWith("$") || FORBIDDEN_SEGMENTS.has(seg)) {
+			throw new Error(`Invalid settings key: ${JSON.stringify(key)}`);
+		}
+	}
+}
+
+export const SETTINGS_DOC_ID = "app";
+export const SETTINGS_SCHEMA_VERSION = 1;
+
+export class MongoSettingsStore implements SettingsStore {
+	constructor(private model: any, private auditModel: any) {}
+
+	async load(): Promise<StoredDoc> {
+		const doc = await this.model.findOne({ _id: SETTINGS_DOC_ID }, null, { lean: true });
+		return toDoc(doc);
+	}
+
+	async apply(
+		baseVersion: number,
+		set: Record<string, unknown>,
+		unset: string[],
+		at: Date
+	): Promise<StoredDoc> {
+		Object.keys(set).forEach(assertSafeKey);
+		unset.forEach(assertSafeKey);
+
+		const $set: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(set)) {
+			$set[`values.${k}`] = v;
+			$set[`meta.${k}.updatedAt`] = at;
+		}
+		const $unset: Record<string, ""> = {};
+		for (const k of unset) {
+			$unset[`values.${k}`] = "";
+			$unset[`meta.${k}`] = "";
+		}
+		const update: Record<string, unknown> = { $inc: { version: 1 } };
+		if (Object.keys($set).length) update.$set = $set;
+		if (Object.keys($unset).length) update.$unset = $unset;
+		if (baseVersion === 0) {
+			update.$setOnInsert = { schemaVersion: SETTINGS_SCHEMA_VERSION };
+		}
+
+		let res: any;
+		try {
+			res = await this.model.findOneAndUpdate(
+				{ _id: SETTINGS_DOC_ID, version: baseVersion },
+				update,
+				{ new: true, upsert: baseVersion === 0, lean: true }
+			);
+		} catch (err: any) {
+			// Upsert against an existing doc with a different version: duplicate _id.
+			if (err && err.code === 11000) throw new VersionConflictError((await this.load()).version);
+			throw err;
+		}
+		if (!res) throw new VersionConflictError((await this.load()).version);
+		return toDoc(res);
+	}
+
+	async audit(entries: { key: string; action: "set" | "reset"; at: Date }[]): Promise<void> {
+		if (!entries.length) return;
+		await this.auditModel.insertMany(
+			entries.map(({ key, at, action }) => ({ key, at, action }))
+		);
+	}
+}
+
+function toDoc(raw: any): StoredDoc {
+	if (!raw) return { version: 0, values: {} };
+	const doc: StoredDoc = { version: raw.version ?? 0, values: raw.values ?? {} };
+	if (raw.schemaVersion !== undefined) doc.schemaVersion = raw.schemaVersion;
+	if (raw.meta !== undefined) doc.meta = raw.meta;
+	return doc;
+}
