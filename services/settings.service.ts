@@ -11,7 +11,6 @@ import Settings from "../models/settings.model";
 import { isEmpty, pickBy, identity, map, isNil } from "lodash";
 import fs from "fs";
 import path from "path";
-import { maskUri, maskSecretString } from "../utils/settings/mask";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
 import type {
 	ISettingsRegistryResponse,
@@ -35,6 +34,28 @@ import {
 } from "../utils/settings/store";
 import { SettingsV2Model, SettingsAuditModel } from "../models/settingsv2.model";
 const ObjectId = require("mongoose").Types.ObjectId;
+
+const SECRET_KEY_RE = /(password|apikey|token|secret)/i;
+
+/** Replace every password/apiKey/token/secret value, at any depth, with `{ hasValue }`. */
+export function maskSecrets(value: any): any {
+	if (Array.isArray(value)) return value.map(maskSecrets);
+	if (value && typeof value === "object") {
+		// Leave ObjectIds, Dates and other non-plain values to serialise as they do today.
+		if (value instanceof Date || typeof value.toHexString === "function") return value;
+		const plain = typeof value.toObject === "function" ? value.toObject() : value;
+		const out: Record<string, any> = {};
+		for (const [k, v] of Object.entries(plain)) {
+			if (SECRET_KEY_RE.test(k)) {
+				const has =
+					v !== null && v !== undefined && v !== "" && !(typeof v === "object" && Object.keys(v as object).length === 0);
+				out[k] = { hasValue: has };
+			} else out[k] = maskSecrets(v);
+		}
+		return out;
+	}
+	return value;
+}
 
 export default class SettingsService extends Service {
 	public store: SettingsStore = new MongoSettingsStore(SettingsV2Model, SettingsAuditModel);
@@ -145,23 +166,6 @@ export default class SettingsService extends Service {
 						}
 					},
 				},
-				getEnvironmentVariables: {
-						rest: "GET /getEnvironmentVariables",
-						params: {},
-						handler: async (ctx: Context<{}>) => {
-							return {
-								comicsDirectory: process.env.COMICS_DIRECTORY,
-								userdataDirectory: process.env.USERDATA_DIRECTORY,
-								redisURI: maskUri(process.env.REDIS_URI),
-								elasticsearchURI: maskUri(process.env.ELASTICSEARCH_URI),
-								mongoURI: maskUri(process.env.MONGO_URI),
-								kafkaBroker: maskUri(process.env.KAFKA_BROKER),
-								unrarBinPath: process.env.UNRAR_BIN_PATH,
-								sevenzBinPath: process.env.SEVENZ_BINARY_PATH,
-								comicvineAPIKey: maskSecretString(process.env.COMICVINE_API_KEY),
-							}
-						}
-					},
 					getDirectoryStatus: {
 						rest: "GET /getDirectoryStatus",
 						params: {},
@@ -223,41 +227,19 @@ export default class SettingsService extends Service {
 						}
 					},
 				getSettings: {
-					rest: "GET /getAllSettings",
+					visibility: "public",
 					params: {},
-					async handler(ctx: Context<{ settingsKey: string }>) {
-						const { settingsKey } = ctx.params;
-
-						// Serve from the registry store once it holds data.
-						const stored = await self.store.load();
-						if (stored.version > 0) {
-							const legacyShape: Record<string, any> = self.legacyView(stored);
-							return settingsKey ? legacyShape[settingsKey] || {} : legacyShape;
-						}
-
-						// Initialize a projection object. Include everything by default.
-						let projection = settingsKey
-							? { _id: 0, [settingsKey]: 1 }
-							: {};
-
-						// Find the settings with the dynamic projection
-						const settings = await Settings.find({}, projection);
-
-						if (settings.length === 0) {
-							return {};
-						}
-
-						// If settingsKey is provided, return the specific part of the settings.
-						// Otherwise, return the entire settings document.
-						if (settingsKey) {
-							// Check if the specific key exists in the settings document.
-							// Since `settings` is an array, we access the first element.
-							// Then, we use the settingsKey to return only that part of the document.
-							return settings[0][settingsKey] || {};
-						} else {
-							// Return the entire settings document
-							return settings[0];
-						}
+					async handler(ctx: Context<{ settingsKey?: string }>) {
+						return self.readLegacy(ctx.params.settingsKey);
+					},
+				},
+				getAllSettings: {
+					rest: "GET /getAllSettings",
+					params: {
+						settingsKey: { type: "string", optional: true },
+					},
+					async handler(ctx: Context<{ settingsKey?: string }>) {
+						return maskSecrets(await self.readLegacy(ctx.params.settingsKey));
 					},
 				},
 
@@ -479,6 +461,19 @@ export default class SettingsService extends Service {
 			this.logger.error(`Settings change event failed for keys: ${keys.join(", ")}`);
 		}
 		return { version: doc.version, values };
+	}
+
+	/** Legacy-shaped settings: from the store once it holds data, else the legacy collection. */
+	public async readLegacy(settingsKey?: string): Promise<any> {
+		const stored = await this.store.load();
+		if (stored.version > 0) {
+			const legacyShape: Record<string, any> = this.legacyView(stored);
+			return settingsKey ? legacyShape[settingsKey] || {} : legacyShape;
+		}
+		const projection = settingsKey ? { _id: 0, [settingsKey]: 1 } : {};
+		const settings = await Settings.find({}, projection);
+		if (settings.length === 0) return {};
+		return settingsKey ? settings[0][settingsKey] || {} : settings[0];
 	}
 
 	/** Legacy-shaped view of the store; clients with no stored or env value are omitted. */

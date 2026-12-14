@@ -24,15 +24,6 @@ describe("settings service secrets hygiene", () => {
 		await broker.stop();
 	});
 
-	it("does not leak secrets from getEnvironmentVariables", async () => {
-		process.env.COMICVINE_API_KEY = "abc123";
-		process.env.MONGO_URI = "mongodb://u:p4ss@h/db";
-		const out = await broker.call("settings.getEnvironmentVariables");
-		const json = JSON.stringify(out);
-		expect(json).not.toContain("abc123");
-		expect(json).not.toContain("p4ss");
-	});
-
 	it("never logs the saveSettings payload", async () => {
 		const spy = jest.spyOn(console, "log").mockImplementation(() => {});
 		await broker.call("settings.saveSettings", {

@@ -264,7 +264,18 @@ export default class SocketService extends Service {
 							size,
 							type,
 						} = ctx.params;
-						const ADCPPSocket = new AirDCPPSocket(config);
+						let downloadConfig = config;
+						if (!downloadConfig) {
+							// Credentials omitted by the client: read them from settings.
+							const h = await resolveAirDCPPHost(this.broker);
+							downloadConfig = {
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							};
+						}
+						const ADCPPSocket = new AirDCPPSocket(downloadConfig);
 						try {
 							await ADCPPSocket.connect();
 							const downloadResult = await ADCPPSocket.post(
