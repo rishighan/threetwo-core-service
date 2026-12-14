@@ -30,6 +30,12 @@ function walk(root: unknown, key: string): unknown {
 
 const NONE = Symbol("none");
 
+/**
+ * Env names whose real reader treats only the exact string "true" as true
+ * (api.service.ts: `process.env.USE_POLLING === "true"`). Display must match it.
+ */
+const STRICT_TRUE_ENV = new Set(["USE_POLLING"]);
+
 /** Parse an env string by setting type; NONE when absent or unparseable. */
 function parseEnv(def: ISettingDef, env: NodeJS.ProcessEnv): unknown {
 	if (!def.env) return NONE;
@@ -42,6 +48,7 @@ function parseEnv(def: ISettingDef, env: NodeJS.ProcessEnv): unknown {
 			return Number.isFinite(n) ? n : NONE;
 		}
 		case "boolean": {
+			if (STRICT_TRUE_ENV.has(def.env)) return raw === "true";
 			const v = raw.trim().toLowerCase();
 			if (v === "true" || v === "1") return true;
 			if (v === "false" || v === "0") return false;
@@ -128,22 +135,49 @@ export function resolvePlain(
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = Object.create(null);
 	for (const key of keys) {
-		const def = reg.get(key);
-		if (!def) throw new Error(`Unknown setting key "${key}"`);
-		const stored = getStored(doc, key);
-		const envVal = parseEnv(def, env);
-		let value: unknown = undefined;
-		if (def.type === "secret") {
-			value = storedSecret(stored, secretKey);
-			if (value === undefined && envVal !== NONE) value = envVal;
-		} else if (stored !== undefined && stored !== null) {
-			value = stored;
-		} else if (envVal !== NONE) {
-			value = envVal;
-		} else {
-			value = def.default;
-		}
+		const { value } = resolveOne(reg, doc, env, secretKey, key);
 		if (value !== undefined) out[key] = value;
 	}
 	return { ...out };
+}
+
+export type SettingSource = "db" | "env" | "default";
+
+/**
+ * Where each requested key's plaintext value (as `resolvePlain` returns it) came from.
+ * An undecryptable stored secret reports the env/default source actually used.
+ * @throws for a key not in the registry.
+ */
+export function resolveSources(
+	reg: Registry,
+	doc: StoredDoc,
+	env: NodeJS.ProcessEnv,
+	secretKey: Buffer | null,
+	keys: string[],
+): Record<string, SettingSource> {
+	const out: Record<string, SettingSource> = {};
+	for (const key of keys) out[key] = resolveOne(reg, doc, env, secretKey, key).source;
+	return out;
+}
+
+function resolveOne(
+	reg: Registry,
+	doc: StoredDoc,
+	env: NodeJS.ProcessEnv,
+	secretKey: Buffer | null,
+	key: string,
+): { value: unknown; source: SettingSource } {
+	const def = reg.get(key);
+	if (!def) throw new Error(`Unknown setting key "${key}"`);
+	const stored = getStored(doc, key);
+	const envVal = parseEnv(def, env);
+	if (def.type === "secret") {
+		const plain = storedSecret(stored, secretKey);
+		if (plain !== undefined) return { value: plain, source: "db" };
+		if (envVal !== NONE) return { value: envVal, source: "env" };
+		return { value: undefined, source: "default" };
+	}
+	if (stored !== undefined && stored !== null) return { value: stored, source: "db" };
+	if (envVal !== NONE) return { value: envVal, source: "env" };
+	return { value: def.default, source: "default" };
 }

@@ -25,7 +25,7 @@ import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers
 import { toLegacy, fromLegacySave, seedChangesFromLegacy } from "../utils/settings/legacy-shim";
 import { maskSecrets } from "../utils/settings/mask-secrets";
 import { registry } from "../utils/settings/registry";
-import { resolveAll, resolvePlain, StoredDoc } from "../utils/settings/resolve";
+import { resolveAll, resolvePlain, resolveSources, StoredDoc } from "../utils/settings/resolve";
 import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
 import {
 	MongoSettingsStore,
@@ -128,13 +128,22 @@ export default class SettingsService extends Service {
 				},
 				get: {
 					visibility: "public",
-					params: { keys: { type: "array", items: "string" } },
+					params: {
+						keys: { type: "array", items: "string" },
+						withSources: { type: "boolean", optional: true },
+					},
 					handler: async (
-						ctx: Context<{ keys: string[] }>
+						ctx: Context<{ keys: string[]; withSources?: boolean }>
 					): Promise<Record<string, unknown>> => {
 						const doc = await this.store.load();
+						const { keys, withSources } = ctx.params;
 						try {
-							return resolvePlain(registry, doc, process.env, this.secretKey, ctx.params.keys);
+							const out = resolvePlain(registry, doc, process.env, this.secretKey, keys);
+							// Opt-in extra field, so existing callers see the same shape.
+							if (withSources) {
+								out.$sources = resolveSources(registry, doc, process.env, this.secretKey, keys);
+							}
+							return out;
 						} catch (err: any) {
 							// resolvePlain only throws for unknown keys; never echo values.
 							throw new Errors.MoleculerClientError(
@@ -222,8 +231,9 @@ export default class SettingsService extends Service {
 					},
 				},
 
+				// Legacy shim, internal only: no UI caller remains. Every return is masked.
 				saveSettings: {
-					rest: "POST /saveSettings",
+					visibility: "public",
 					params: {},
 					async handler(
 						ctx: Context<{
@@ -247,17 +257,16 @@ export default class SettingsService extends Service {
 							const incoming = fromLegacySave(settingsKey as any, ctx.params.settingsPayload ?? {});
 							for (let attempt = 0; ; attempt++) {
 								const current = await self.store.load();
-								// The first store write must carry over the legacy data, or it would vanish.
-								const base = current.version === 0 ? await self.legacySeedChanges() : {};
 								try {
-									await self.applyPatch(current.version, { ...base, ...incoming });
+									// applyPatch carries the legacy data over on the first store write.
+									await self.applyPatch(current.version, incoming);
 									break;
 								} catch (err: any) {
 									if (attempt === 0 && err?.type === "VERSION_CONFLICT") continue;
 									throw err;
 								}
 							}
-							return self.legacyView(await self.store.load());
+							return maskSecrets(self.legacyView(await self.store.load()));
 						}
 						try {
 							let query = {};
@@ -340,9 +349,11 @@ export default class SettingsService extends Service {
 								query,
 								options
 							);
-							return result;
-						} catch (err) {
-							return err;
+							return maskSecrets(result);
+						} catch (err: any) {
+							// Never echo the error: it can carry the query, which holds the password.
+							self.logger.error(`Legacy settings save failed: ${String(err?.code ?? err?.name ?? "error")}`);
+							throw new Errors.MoleculerError("Settings could not be saved", 500, "SETTINGS_SAVE_FAILED");
 						}
 					},
 				},
@@ -382,6 +393,16 @@ export default class SettingsService extends Service {
 		const errors = validatePatch(registry, changes);
 		if (Object.keys(changes).length === 0) {
 			return { version: (await this.store.load()).version, values: {} };
+		}
+		const requested = Object.keys(changes);
+		// The first store write must carry over the legacy data, or getSettings would
+		// switch to the store and the legacy credentials/hubs would vanish. Without a
+		// secret key readLegacy keeps serving the legacy doc, so nothing is merged.
+		if (baseVersion === 0 && this.secretKey && Object.keys(errors).length === 0) {
+			const current = await this.store.load();
+			if (current.version === 0) {
+				changes = { ...(await this.legacySeedChanges()), ...changes };
+			}
 		}
 		if (!this.secretKey) {
 			for (const [k, v] of Object.entries(changes)) {
@@ -433,9 +454,10 @@ export default class SettingsService extends Service {
 		}
 		const all = resolveAll(registry, doc, process.env, this.secretKey);
 		const values: ISettingsPatchResponse["values"] = {};
-		for (const k of keys) values[k] = all[k];
+		for (const k of requested) values[k] = all[k];
 		try {
-			await this.broker.emit("settings.changed", { keys, version: doc.version });
+			// Broadcast: every instance of every consumer caches settings and must invalidate.
+			await this.broker.broadcast("settings.changed", { keys, version: doc.version });
 		} catch {
 			this.logger.error(`Settings change event failed for keys: ${keys.join(", ")}`);
 		}
@@ -445,7 +467,8 @@ export default class SettingsService extends Service {
 	/** Legacy-shaped settings: from the store once it holds data, else the legacy collection. */
 	public async readLegacy(settingsKey?: string): Promise<any> {
 		const stored = await this.store.load();
-		if (stored.version > 0) {
+		// Without a secret key the store cannot hold the legacy secrets: keep serving the legacy doc (spec section 10).
+		if (stored.version > 0 && this.secretKey) {
 			const legacyShape: Record<string, any> = this.legacyView(stored);
 			return settingsKey ? legacyShape[settingsKey] || {} : legacyShape;
 		}

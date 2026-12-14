@@ -1,7 +1,8 @@
 jest.mock("../../../mixins/db.mixin", () => ({ DbMixin: () => ({}) }));
 jest.mock("../../../models/settings.model", () => ({
 	__esModule: true,
-	default: {},
+	// No legacy document: the first-write legacy merge adds nothing.
+	default: { findOne: () => ({ lean: async () => null }) },
 }));
 
 import { randomBytes } from "crypto";
@@ -188,8 +189,8 @@ describe("settings service write actions", () => {
 			expect(logged.join("")).not.toContain(SECRET);
 		});
 
-		it("failing emit still returns success", async () => {
-			const spy = jest.spyOn(broker, "emit").mockImplementation(() => {
+		it("failing broadcast still returns success", async () => {
+			const spy = jest.spyOn(broker, "broadcast").mockImplementation(() => {
 				throw new Error(`emit ${SECRET}`);
 			});
 			try {

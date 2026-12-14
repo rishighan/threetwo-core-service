@@ -63,16 +63,7 @@ describe("real registry", () => {
 			"sources.gcd.cacheSize",
 			"network.tor.enabled",
 			"network.tor.proxy",
-			...[
-				"cacheEnabled",
-				"cacheTtl",
-				"maxQueryDepth",
-				"executionTimeout",
-				"remoteTimeout",
-				"remoteRetries",
-				"metadataUrl",
-				"acquisitionUrl",
-			].map((k) => `graphql.${k}`),
+			...["metadataUrl", "acquisitionUrl"].map((k) => `graphql.${k}`),
 			...["protocol", "hostname", "port", "username", "password"].map(
 				(k) => `acquisition.qbittorrent.${k}`
 			),
@@ -113,6 +104,21 @@ describe("real registry", () => {
 		expect(d("acquisition.prowlarr.indexerIds").itemType).toBe("number");
 		expect(d("acquisition.airdcpp.hubs").type).toBe("list");
 		expect(d("acquisition.airdcpp.userSettings").type).toBe("json");
+	});
+	it("has no dead graphql tuning knobs (getGraphQLConfig has no caller)", () => {
+		for (const k of ["cacheEnabled", "cacheTtl", "maxQueryDepth", "executionTimeout", "remoteTimeout", "remoteRetries"]) {
+			expect(registry.get(`graphql.${k}`)).toBeUndefined();
+		}
+	});
+	it("library.watcher.forcePolling env parses like api.service (only \"true\" is true)", () => {
+		const { resolvePlain } = require("../../../utils/settings/resolve");
+		const k = "library.watcher.forcePolling";
+		const get = (v: string) => resolvePlain(registry, { version: 0, values: {} }, { USE_POLLING: v }, null, [k])[k];
+		expect(get("true")).toBe(true);
+		expect(get("1")).toBe(false);
+		expect(get("TRUE")).toBe(false);
+		expect(get("yes")).toBe(false);
+		expect(get("false")).toBe(false);
 	});
 	it("env values are unique and secrets are safe", () => {
 		const envs = registry.defs.map((x) => x.env).filter(Boolean);
