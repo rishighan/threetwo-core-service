@@ -110,6 +110,7 @@ describe("real registry", () => {
 	});
 	it("acquisition types", () => {
 		expect(d("acquisition.prowlarr.indexerIds").default).toEqual([]);
+		expect(d("acquisition.prowlarr.indexerIds").itemType).toBe("number");
 		expect(d("acquisition.airdcpp.hubs").type).toBe("list");
 		expect(d("acquisition.airdcpp.userSettings").type).toBe("json");
 	});

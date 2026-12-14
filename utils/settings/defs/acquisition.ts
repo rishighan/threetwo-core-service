@@ -51,6 +51,7 @@ export const acquisitionDefs: ISettingDef[] = [
 		label: "Indexer IDs",
 		help: "Prowlarr indexers to search. Leave empty to search all.",
 		type: "list",
+		itemType: "number",
 		default: [],
 		apply: "live",
 	},
