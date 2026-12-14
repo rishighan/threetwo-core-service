@@ -1,0 +1,73 @@
+import type { ISettingDef } from "threetwo-ui-typings";
+
+const PROTOCOLS = [
+	{ value: "http", label: "http" },
+	{ value: "https", label: "https" },
+];
+
+/** Connection fields shared by every acquisition client. */
+const connection = (
+	prefix: string,
+	group: string,
+	port: number,
+	cred: "userpass" | "apiKey"
+): ISettingDef[] => [
+	{
+		key: `${prefix}.protocol`,
+		group,
+		label: "Protocol",
+		type: "enum",
+		options: PROTOCOLS,
+		default: "http",
+		apply: "live",
+	},
+	{ key: `${prefix}.hostname`, group, label: "Hostname", type: "string", apply: "live" },
+	{
+		key: `${prefix}.port`,
+		group,
+		label: "Port",
+		type: "number",
+		default: port,
+		min: 1,
+		max: 65535,
+		apply: "live",
+	},
+	...(cred === "userpass"
+		? ([
+				{ key: `${prefix}.username`, group, label: "Username", type: "string", apply: "live" },
+				{ key: `${prefix}.password`, group, label: "Password", type: "secret", apply: "live" },
+			] as ISettingDef[])
+		: ([
+				{ key: `${prefix}.apiKey`, group, label: "API key", type: "secret", apply: "live" },
+			] as ISettingDef[])),
+];
+
+export const acquisitionDefs: ISettingDef[] = [
+	...connection("acquisition.qbittorrent", "Acquisition/qBittorrent", 8080, "userpass"),
+	...connection("acquisition.prowlarr", "Acquisition/Prowlarr", 9696, "apiKey"),
+	{
+		key: "acquisition.prowlarr.indexerIds",
+		group: "Acquisition/Prowlarr",
+		label: "Indexer IDs",
+		help: "Prowlarr indexers to search. Leave empty to search all.",
+		type: "list",
+		apply: "live",
+	},
+	...connection("acquisition.airdcpp", "Acquisition/AirDC++", 5600, "userpass"),
+	{
+		key: "acquisition.airdcpp.hubs",
+		group: "Acquisition/AirDC++",
+		label: "Hubs",
+		help: "Hub URLs to search.",
+		type: "list",
+		apply: "live",
+	},
+	{
+		key: "acquisition.airdcpp.userSettings",
+		group: "Acquisition/AirDC++",
+		label: "User settings",
+		help: "AirDC++ user settings as JSON.",
+		type: "json",
+		apply: "live",
+	},
+];
