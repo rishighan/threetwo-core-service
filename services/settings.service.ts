@@ -11,6 +11,7 @@ import Settings from "../models/settings.model";
 import { isEmpty, pickBy, identity, map, isNil } from "lodash";
 import fs from "fs";
 import path from "path";
+import { maskUri, maskSecretString } from "../utils/settings/mask";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
 const ObjectId = require("mongoose").Types.ObjectId;
 
@@ -34,13 +35,13 @@ export default class SettingsService extends Service {
 							return {
 								comicsDirectory: process.env.COMICS_DIRECTORY,
 								userdataDirectory: process.env.USERDATA_DIRECTORY,
-								redisURI: process.env.REDIS_URI,
-								elasticsearchURI: process.env.ELASTICSEARCH_URI,
-								mongoURI: process.env.MONGO_URI,
-								kafkaBroker: process.env.KAFKA_BROKER,
+								redisURI: maskUri(process.env.REDIS_URI),
+								elasticsearchURI: maskUri(process.env.ELASTICSEARCH_URI),
+								mongoURI: maskUri(process.env.MONGO_URI),
+								kafkaBroker: maskUri(process.env.KAFKA_BROKER),
 								unrarBinPath: process.env.UNRAR_BIN_PATH,
 								sevenzBinPath: process.env.SEVENZ_BINARY_PATH,
-								comicvineAPIKey: process.env.COMICVINE_API_KEY,
+								comicvineAPIKey: maskSecretString(process.env.COMICVINE_API_KEY),
 							}
 						}
 					},
@@ -156,7 +157,6 @@ export default class SettingsService extends Service {
 						}>
 					) {
 						try {
-							console.log(ctx.params);
 							let query = {};
 							const { settingsKey, settingsObjectId } =
 								ctx.params;
@@ -215,7 +215,6 @@ export default class SettingsService extends Service {
 											},
 										}),
 									};
-									console.log(JSON.stringify(query, null, 4));
 									break;
 
 								default:
