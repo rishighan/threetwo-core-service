@@ -23,6 +23,7 @@ import type {
 } from "threetwo-ui-typings";
 import { validatePatch } from "../utils/settings/validate";
 import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers";
+import { toLegacy, fromLegacySave, seedChangesFromLegacy } from "../utils/settings/legacy-shim";
 import { registry } from "../utils/settings/registry";
 import { resolveAll, resolvePlain } from "../utils/settings/resolve";
 import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
@@ -46,6 +47,8 @@ export default class SettingsService extends Service {
 		schema: ServiceSchema<{}> = { name: "settings" }
 	) {
 		super(broker);
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
 		this.parseServiceSchema({
 			name: "settings",
 			mixins: [DbMixin("settings", Settings)],
@@ -80,68 +83,7 @@ export default class SettingsService extends Service {
 					handler: async (
 						ctx: Context<ISettingsPatchRequest>
 					): Promise<ISettingsPatchResponse> => {
-						const { baseVersion, changes } = ctx.params;
-						const errors = validatePatch(registry, changes);
-						if (Object.keys(changes).length === 0) {
-							return { version: (await this.store.load()).version, values: {} };
-						}
-						if (!this.secretKey) {
-							for (const [k, v] of Object.entries(changes)) {
-								if (registry.get(k)?.type === "secret" && v !== null && !errors[k]) {
-									errors[k] = "secret storage unavailable";
-								}
-							}
-						}
-						if (Object.keys(errors).length) {
-							throw new Errors.MoleculerClientError(
-								"Invalid settings",
-								422,
-								"VALIDATION_ERROR",
-								{ errors }
-							);
-						}
-						const set: Record<string, unknown> = {};
-						const unset: string[] = [];
-						for (const [k, v] of Object.entries(changes)) {
-							if (v === null) unset.push(k);
-							else if (registry.get(k)!.type === "secret") {
-								set[k] = encryptSecret(v as string, this.secretKey!);
-							} else set[k] = v;
-						}
-						const at = new Date();
-						let doc;
-						try {
-							doc = await this.store.apply(baseVersion, set, unset, at);
-						} catch (err: any) {
-							if (err instanceof VersionConflictError) {
-								throw new Errors.MoleculerClientError(
-									"Settings were changed by someone else",
-									409,
-									"VERSION_CONFLICT",
-									{ currentVersion: err.currentVersion }
-								);
-							}
-							throw err;
-						}
-						const keys = Object.keys(changes);
-						// The write is committed; audit/emit failures must not fail the request.
-						try {
-							await this.store.audit([
-								...Object.keys(set).map((key) => ({ key, action: "set" as const, at })),
-								...unset.map((key) => ({ key, action: "reset" as const, at })),
-							]);
-						} catch {
-							this.logger.error(`Settings audit write failed for keys: ${keys.join(", ")}`);
-						}
-						const all = resolveAll(registry, doc, process.env, this.secretKey);
-						const values: ISettingsPatchResponse["values"] = {};
-						for (const k of keys) values[k] = all[k];
-						try {
-							await this.broker.emit("settings.changed", { keys, version: doc.version });
-						} catch {
-							this.logger.error(`Settings change event failed for keys: ${keys.join(", ")}`);
-						}
-						return { version: doc.version, values };
+						return this.applyPatch(ctx.params.baseVersion, ctx.params.changes);
 					},
 				},
 				test: {
@@ -286,6 +228,18 @@ export default class SettingsService extends Service {
 					async handler(ctx: Context<{ settingsKey: string }>) {
 						const { settingsKey } = ctx.params;
 
+						// Serve from the registry store once it holds data.
+						const stored = await self.store.load();
+						if (stored.version > 0) {
+							const keys = registry.defs
+								.map((d) => d.key)
+								.filter((k) => k.startsWith("acquisition."));
+							const legacyShape: Record<string, any> = toLegacy(
+								resolvePlain(registry, stored, process.env, self.secretKey, keys)
+							);
+							return settingsKey ? legacyShape[settingsKey] || {} : legacyShape;
+						}
+
 						// Initialize a projection object. Include everything by default.
 						let projection = settingsKey
 							? { _id: 0, [settingsKey]: 1 }
@@ -331,6 +285,16 @@ export default class SettingsService extends Service {
 							settingsKey: string;
 						}>
 					) {
+						if (self.secretKey) {
+							const { settingsKey } = ctx.params;
+							if (!["bittorrent", "directConnect", "prowlarr"].includes(settingsKey)) return false;
+							const changes = fromLegacySave(settingsKey as any, ctx.params.settingsPayload ?? {});
+							const current = await self.store.load();
+							await self.applyPatch(current.version, changes);
+							const doc = await self.store.load();
+							const keys = registry.defs.map((d) => d.key).filter((k) => k.startsWith("acquisition."));
+							return toLegacy(resolvePlain(registry, doc, process.env, self.secretKey, keys));
+						}
 						try {
 							let query = {};
 							const { settingsKey, settingsObjectId } =
@@ -420,6 +384,7 @@ export default class SettingsService extends Service {
 				},
 				deleteSettings: {
 					rest: "POST /deleteSettings",
+					visibility: "protected",
 					params: {},
 					async handler(ctx: Context<{}>) {
 						return await Settings.remove({}, (result) => result);
@@ -437,9 +402,97 @@ export default class SettingsService extends Service {
 				}
 				if (!this.secretKey) {
 					this.logger.warn("Settings secret storage unavailable; secrets cannot be stored or decrypted");
+				} else {
+					await this.seedFromLegacy();
 				}
 			},
 			methods: {},
 		});
+	}
+
+	/** Shared by the `patch` action and the legacy shim: validate, encrypt, apply, audit, emit. */
+	public async applyPatch(
+		baseVersion: number,
+		changes: Record<string, unknown>
+	): Promise<ISettingsPatchResponse> {
+		const errors = validatePatch(registry, changes);
+		if (Object.keys(changes).length === 0) {
+			return { version: (await this.store.load()).version, values: {} };
+		}
+		if (!this.secretKey) {
+			for (const [k, v] of Object.entries(changes)) {
+				if (registry.get(k)?.type === "secret" && v !== null && !errors[k]) {
+					errors[k] = "secret storage unavailable";
+				}
+			}
+		}
+		if (Object.keys(errors).length) {
+			throw new Errors.MoleculerClientError(
+				"Invalid settings",
+				422,
+				"VALIDATION_ERROR",
+				{ errors }
+			);
+		}
+		const set: Record<string, unknown> = {};
+		const unset: string[] = [];
+		for (const [k, v] of Object.entries(changes)) {
+			if (v === null) unset.push(k);
+			else if (registry.get(k)!.type === "secret") {
+				set[k] = encryptSecret(v as string, this.secretKey!);
+			} else set[k] = v;
+		}
+		const at = new Date();
+		let doc;
+		try {
+			doc = await this.store.apply(baseVersion, set, unset, at);
+		} catch (err: any) {
+			if (err instanceof VersionConflictError) {
+				throw new Errors.MoleculerClientError(
+					"Settings were changed by someone else",
+					409,
+					"VERSION_CONFLICT",
+					{ currentVersion: err.currentVersion }
+				);
+			}
+			throw err;
+		}
+		const keys = Object.keys(changes);
+		// The write is committed; audit/emit failures must not fail the request.
+		try {
+			await this.store.audit([
+				...Object.keys(set).map((key) => ({ key, action: "set" as const, at })),
+				...unset.map((key) => ({ key, action: "reset" as const, at })),
+			]);
+		} catch {
+			this.logger.error(`Settings audit write failed for keys: ${keys.join(", ")}`);
+		}
+		const all = resolveAll(registry, doc, process.env, this.secretKey);
+		const values: ISettingsPatchResponse["values"] = {};
+		for (const k of keys) values[k] = all[k];
+		try {
+			await this.broker.emit("settings.changed", { keys, version: doc.version });
+		} catch {
+			this.logger.error(`Settings change event failed for keys: ${keys.join(", ")}`);
+		}
+		return { version: doc.version, values };
+	}
+
+	/** One-time import of the legacy collection into the registry store. */
+	public async seedFromLegacy(): Promise<void> {
+		if (!this.secretKey) return;
+		try {
+			const doc = await this.store.load();
+			if (doc.version !== 0) return;
+			const legacy = await Settings.findOne({}).lean();
+			if (!legacy) return;
+			const changes = seedChangesFromLegacy(legacy);
+			if (!Object.keys(changes).length) return;
+			await this.applyPatch(0, changes);
+		} catch (err: any) {
+			// A concurrent seed (409 / VersionConflictError) is a no-op. Never log values.
+			if (err instanceof VersionConflictError || err?.type === "VERSION_CONFLICT") return;
+			this.logger.warn(`Legacy settings seed skipped: ${String(err?.code ?? err?.name ?? "error")}`);
+		}
 	}
 }

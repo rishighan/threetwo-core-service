@@ -6,14 +6,18 @@ jest.mock("../../../models/settings.model", () => ({
 
 import { ServiceBroker } from "moleculer";
 import SettingsService from "../../../services/settings.service";
+import { InMemorySettingsStore } from "../../utils/in-memory-settings-store";
 
 describe("settings service secrets hygiene", () => {
 	const broker = new ServiceBroker({ logger: false });
 	const saved = { ...process.env };
 
+	let service: any;
 	beforeAll(async () => {
-		broker.createService(SettingsService as any);
+		process.env.SETTINGS_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");
+		service = broker.createService(SettingsService as any);
 		await broker.start();
+		service.store = new InMemorySettingsStore();
 	});
 	afterAll(async () => {
 		process.env = saved;
