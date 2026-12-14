@@ -7,7 +7,7 @@ jest.mock("../../../models/settings.model", () => ({
 import { randomBytes } from "crypto";
 import { ServiceBroker } from "moleculer";
 import SettingsService from "../../../services/settings.service";
-import { decryptSecret } from "../../../utils/settings/crypto";
+import { decryptSecret, encryptSecret } from "../../../utils/settings/crypto";
 import { InMemorySettingsStore } from "../../utils/in-memory-settings-store";
 
 const SECRET = "p@ss:wörd/ünï-🔑:x";
@@ -173,9 +173,98 @@ describe("settings service write actions", () => {
 		});
 	});
 
+	describe("patch robustness", () => {
+		it("failing audit still resolves, stores, emits once, logs no values", async () => {
+			jest.spyOn(store, "audit").mockRejectedValue(new Error(`boom ${SECRET}`));
+			const out: any = await broker.call("settings.patch", {
+				baseVersion: 0,
+				changes: { [PW]: SECRET },
+			});
+			await flush();
+			expect(out.version).toBe(1);
+			expect((await store.load()).version).toBe(1);
+			expect(events).toHaveLength(1);
+			expect(JSON.stringify(out)).not.toContain(SECRET);
+			expect(logged.join("")).not.toContain(SECRET);
+		});
+
+		it("failing emit still returns success", async () => {
+			const spy = jest.spyOn(broker, "emit").mockImplementation(() => {
+				throw new Error(`emit ${SECRET}`);
+			});
+			try {
+				const out: any = await broker.call("settings.patch", {
+					baseVersion: 0,
+					changes: { [USER]: "bob" },
+				});
+				expect(out.version).toBe(1);
+				expect(logged.join("")).not.toContain(SECRET);
+			} finally {
+				spy.mockRestore();
+			}
+		});
+
+		it("mixed secret and non-secret with no key is rejected whole", async () => {
+			service.secretKey = null;
+			await expect(
+				broker.call("settings.patch", {
+					baseVersion: 0,
+					changes: { [PW]: SECRET, [USER]: "bob" },
+				})
+			).rejects.toMatchObject({ code: 422, data: { errors: { [PW]: "secret storage unavailable" } } });
+			expect((await store.load()).version).toBe(0);
+			expect(events).toEqual([]);
+		});
+
+		it("unknown key is 422", async () => {
+			await expect(
+				broker.call("settings.patch", { baseVersion: 0, changes: { "nope.x": 1 } })
+			).rejects.toMatchObject({ code: 422, data: { errors: { "nope.x": "unknown setting" } } });
+		});
+
+		it("secret reset works without a key", async () => {
+			await store.apply(0, { [PW]: encryptSecret("x", key) }, [], new Date());
+			service.secretKey = null;
+			const out: any = await broker.call("settings.patch", {
+				baseVersion: 1,
+				changes: { [PW]: null },
+			});
+			expect(out.version).toBe(2);
+			expect(out.values[PW].hasValue).toBe(false);
+		});
+
+		it("empty changes does not bump version or emit", async () => {
+			const out: any = await broker.call("settings.patch", { baseVersion: 0, changes: {} });
+			await flush();
+			expect(out).toEqual({ version: 0, values: {} });
+			expect(events).toEqual([]);
+			expect((await store.load()).version).toBe(0);
+		});
+	});
+
 	describe("test", () => {
+		it("out-of-group override is 422", async () => {
+			await expect(
+				broker.call("settings.test", {
+					group: "Metadata sources/Metron",
+					overrides: { "sources.gcd.cacheSize": 5 },
+				})
+			).rejects.toMatchObject({ code: 422 });
+			expect(metronTest).not.toHaveBeenCalled();
+		});
+
+		it("null override falls back to env, not the saved value", async () => {
+			await store.apply(0, { [USER]: "saved" }, [], new Date());
+			process.env.METRON_USERNAME = "fromenv";
+			metronTest.mockResolvedValue({ ok: true, message: "k" });
+			await broker.call("settings.test", {
+				group: "Metadata sources/Metron",
+				overrides: { [USER]: null },
+			});
+			expect(metronTest).toHaveBeenCalledWith(expect.objectContaining({ username: "fromenv" }));
+		});
+
 		it("merges saved values with validated overrides and persists nothing", async () => {
-			const { encryptSecret } = require("../../../utils/settings/crypto");
 			await store.apply(0, { [USER]: "saved", [PW]: encryptSecret("savedpw", key) }, [], new Date());
 			metronTest.mockResolvedValue({ ok: true, message: "fine" });
 			const out = await broker.call("settings.test", {

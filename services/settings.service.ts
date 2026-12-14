@@ -82,6 +82,9 @@ export default class SettingsService extends Service {
 					): Promise<ISettingsPatchResponse> => {
 						const { baseVersion, changes } = ctx.params;
 						const errors = validatePatch(registry, changes);
+						if (Object.keys(changes).length === 0) {
+							return { version: (await this.store.load()).version, values: {} };
+						}
 						if (!this.secretKey) {
 							for (const [k, v] of Object.entries(changes)) {
 								if (registry.get(k)?.type === "secret" && v !== null && !errors[k]) {
@@ -121,14 +124,23 @@ export default class SettingsService extends Service {
 							throw err;
 						}
 						const keys = Object.keys(changes);
-						await this.store.audit([
-							...Object.keys(set).map((key) => ({ key, action: "set" as const, at })),
-							...unset.map((key) => ({ key, action: "reset" as const, at })),
-						]);
+						// The write is committed; audit/emit failures must not fail the request.
+						try {
+							await this.store.audit([
+								...Object.keys(set).map((key) => ({ key, action: "set" as const, at })),
+								...unset.map((key) => ({ key, action: "reset" as const, at })),
+							]);
+						} catch {
+							this.logger.error(`Settings audit write failed for keys: ${keys.join(", ")}`);
+						}
 						const all = resolveAll(registry, doc, process.env, this.secretKey);
 						const values: ISettingsPatchResponse["values"] = {};
 						for (const k of keys) values[k] = all[k];
-						this.broker.emit("settings.changed", { keys, version: doc.version });
+						try {
+							await this.broker.emit("settings.changed", { keys, version: doc.version });
+						} catch {
+							this.logger.error(`Settings change event failed for keys: ${keys.join(", ")}`);
+						}
 						return { version: doc.version, values };
 					},
 				},
@@ -163,8 +175,11 @@ export default class SettingsService extends Service {
 						const keys = defs.filter((d) => d.test === testId).map((d) => d.key);
 						const merged = resolvePlain(registry, doc, process.env, this.secretKey, keys);
 						for (const [k, v] of Object.entries(overrides)) {
-							if (v === null) delete merged[k];
-							else merged[k] = v;
+							if (v === null) {
+								const fb = resolvePlain(registry, { version: 0, values: {} }, process.env, this.secretKey, [k]);
+								if (k in fb) merged[k] = fb[k];
+								else delete merged[k];
+							} else merged[k] = v;
 						}
 						return handler(merged);
 					},
