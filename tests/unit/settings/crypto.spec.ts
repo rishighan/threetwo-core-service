@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect, jest, afterEach } from "@jest/globals";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -13,6 +13,8 @@ import {
 	loadSecretKey,
 } from "../../../utils/settings/crypto";
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const fsMod = require("fs");
 const key = () => randomBytes(32);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "tt-key-"));
 
@@ -41,6 +43,15 @@ describe("encryptSecret/decryptSecret", () => {
 		expect(() => decryptSecret(t, key())).toThrow("invalid secret token");
 		expect(() => decryptSecret("garbage", key())).toThrow("invalid secret token");
 	});
+	it("throws on a truncated tag and on a wrong part count", () => {
+		const k = key();
+		const parts = encryptSecret("secret", k).split(":");
+		const short = [...parts];
+		short[3] = randomBytes(12).toString("base64");
+		expect(() => decryptSecret(short.join(":"), k)).toThrow("invalid secret token");
+		expect(() => decryptSecret("enc:v1:a:b", k)).toThrow("invalid secret token");
+		expect(() => decryptSecret("enc:v1:a:b:c:d", k)).toThrow("invalid secret token");
+	});
 	it("isEncrypted rejects non-tokens", () => {
 		expect(isEncrypted("plain")).toBe(false);
 		expect(isEncrypted(5)).toBe(false);
@@ -48,6 +59,8 @@ describe("encryptSecret/decryptSecret", () => {
 });
 
 describe("loadSecretKey", () => {
+	afterEach(() => jest.restoreAllMocks());
+
 	it("prefers env", () => {
 		const k = key();
 		expect(loadSecretKey({ envKey: k.toString("base64"), userdataDir: tmp() })).toEqual(k);
@@ -70,5 +83,35 @@ describe("loadSecretKey", () => {
 		fs.writeFileSync(file, "x");
 		// a path beneath a regular file can never be created, even as root
 		expect(loadSecretKey({ userdataDir: path.join(file, "sub") })).toBeNull();
+	});
+	it("returns an existing key (race) and leaves no temp files", () => {
+		const dir = tmp();
+		const existing = key();
+		fs.writeFileSync(path.join(dir, ".settings.key"), existing.toString("base64"), { mode: 0o600 });
+		expect(loadSecretKey({ userdataDir: dir })).toEqual(existing);
+		expect(fs.readdirSync(dir)).toEqual([".settings.key"]);
+	});
+	it("leaves only the key file after a normal create", () => {
+		const dir = tmp();
+		loadSecretKey({ userdataDir: dir });
+		expect(fs.readdirSync(dir)).toEqual([".settings.key"]);
+	});
+	it("agrees with the winner when link hits EEXIST", () => {
+		const dir = tmp();
+		const winner = key();
+		jest.spyOn(fsMod, "linkSync").mockImplementation(() => {
+			fs.writeFileSync(path.join(dir, ".settings.key"), winner.toString("base64"));
+			throw Object.assign(new Error("exists"), { code: "EEXIST" });
+		});
+		expect(loadSecretKey({ userdataDir: dir })).toEqual(winner);
+		expect(fs.readdirSync(dir)).toEqual([".settings.key"]);
+	});
+	it("returns null and leaves no temp file when link fails", () => {
+		const dir = tmp();
+		jest.spyOn(fsMod, "linkSync").mockImplementation(() => {
+			throw Object.assign(new Error("boom"), { code: "EIO" });
+		});
+		expect(loadSecretKey({ userdataDir: dir })).toBeNull();
+		expect(fs.readdirSync(dir)).toEqual([]);
 	});
 });

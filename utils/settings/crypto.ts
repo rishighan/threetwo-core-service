@@ -62,11 +62,28 @@ export function loadSecretKey(opts: {
 		}
 		fs.mkdirSync(opts.userdataDir, { recursive: true });
 		const k = randomBytes(32);
+		// Write to a unique temp file, then hard-link into place: link() is atomic
+		// and fails with EEXIST rather than overwriting, so the final file is never
+		// observable empty and racing processes agree on one key.
+		const tmp = path.join(
+			opts.userdataDir,
+			`${KEY_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+		);
 		try {
-			fs.writeFileSync(file, k.toString("base64"), { mode: 0o600, flag: "wx" });
+			fs.writeFileSync(tmp, k.toString("base64"), { mode: 0o600, flag: "wx" });
+			fs.linkSync(tmp, file);
 		} catch (e: any) {
-			if (e?.code === "EEXIST") return loadSecretKey(opts); // lost a creation race
+			if (e?.code === "EEXIST") {
+				const existing = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64");
+				return existing.length === 32 ? existing : null;
+			}
 			throw e;
+		} finally {
+			try {
+				fs.unlinkSync(tmp);
+			} catch {
+				/* temp file may not exist */
+			}
 		}
 		return k;
 	} catch {
