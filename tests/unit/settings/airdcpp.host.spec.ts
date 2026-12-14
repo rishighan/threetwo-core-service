@@ -75,3 +75,98 @@ describe("socket.search params", () => {
 		expect(svc.schema.actions.search.params.config).toEqual({ type: "object", optional: true });
 	});
 });
+
+describe("resolveAirDCPPHost unconfigured guard", () => {
+	it("throws NOT_CONFIGURED naming only the key when hostname is unset", async () => {
+		const call = jest.fn().mockResolvedValue({ ...settings, "acquisition.airdcpp.hostname": undefined });
+		const err: any = await resolveAirDCPPHost({ call } as any).catch((e) => e);
+		expect(err.type).toBe("NOT_CONFIGURED");
+		expect(err.code).toBe(422);
+		expect(err.message).toBe("AirDC++ not configured (acquisition.airdcpp.hostname)");
+	});
+	it("treats an empty hostname as unset", async () => {
+		const call = jest.fn().mockResolvedValue({ ...settings, "acquisition.airdcpp.hostname": "" });
+		await expect(resolveAirDCPPHost({ call } as any)).rejects.toMatchObject({ type: "NOT_CONFIGURED" });
+	});
+});
+
+describe("service wiring", () => {
+	const host = { protocol: "http", hostname: "h", port: "1", username: "a", password: "SECRET_PW" };
+	const load = () => {
+		jest.resetModules();
+		const resolve = jest.fn();
+		const connect = jest.fn().mockResolvedValue("connected");
+		const post = jest.fn().mockResolvedValue({ id: 9 });
+		const addListener = jest.fn().mockResolvedValue(undefined);
+		const Ctor = jest.fn().mockImplementation(() => ({ connect, post, addListener }));
+		jest.doMock("../../../utils/airdcpp.host", () => ({ resolveAirDCPPHost: resolve }));
+		jest.doMock("../../../shared/airdcpp.socket", () => ({ __esModule: true, default: Ctor }));
+		jest.doMock("../../../config/redis.config", () => ({ pubClient: {}, subClient: {} }));
+		jest.doMock("@socket.io/redis-adapter", () => ({ createAdapter: jest.fn() }));
+		jest.doMock("moleculer-io", () => ({ name: "io", settings: {}, actions: {} }));
+		return { resolve, connect, post, Ctor };
+	};
+
+	it("initialize calls the helper and connects with the resolved host", async () => {
+		const m = load();
+		m.resolve.mockResolvedValue(host);
+		const S = require("../../../services/airdcpp.service").default;
+		const broker = new ServiceBroker({ logger: false });
+		broker.createService(S);
+		await broker.start();
+		expect(await broker.call("airdcpp.initialize", {})).toBe("connected");
+		expect(m.resolve).toHaveBeenCalledWith(expect.anything(), undefined);
+		expect(m.Ctor).toHaveBeenCalledWith(expect.objectContaining({ hostname: "h:1" }));
+		await broker.stop();
+	});
+
+	it("initialize rethrows a settings rejection and does not print credentials", async () => {
+		const m = load();
+		m.resolve.mockRejectedValue(new Error("settings down"));
+		const spy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+		const S = require("../../../services/airdcpp.service").default;
+		const broker = new ServiceBroker({ logger: false });
+		broker.createService(S);
+		await broker.start();
+		await expect(broker.call("airdcpp.initialize", {})).rejects.toThrow("settings down");
+		m.resolve.mockResolvedValue(host);
+		m.connect.mockRejectedValue(Object.assign(new Error("conn failed"), { options: { password: "SECRET_PW" } }));
+		await broker.call("airdcpp.initialize", {});
+		expect(JSON.stringify(spy.mock.calls)).not.toContain("SECRET_PW");
+		spy.mockRestore();
+		await broker.stop();
+	});
+
+	it("airdcpp.search calls the helper", async () => {
+		const m = load();
+		m.resolve.mockResolvedValue(host);
+		const S = require("../../../services/airdcpp.service").default;
+		const broker = new ServiceBroker({ logger: false });
+		const svc: any = broker.createService(S);
+		await broker.start();
+		svc.sleep = () => Promise.resolve();
+		m.post.mockResolvedValue({ id: 1 });
+		const get = jest.fn().mockResolvedValue([]);
+		m.Ctor.mockImplementation(() => ({ connect: m.connect, post: m.post, get }));
+		await broker.call("airdcpp.search", { dcppSearchQuery: { q: "x" } });
+		expect(m.resolve).toHaveBeenCalledWith(expect.anything(), undefined);
+		await broker.stop();
+	});
+
+	it("socket.search resolves via the helper when config omitted, and surfaces settings errors", async () => {
+		const m = load();
+		const SS = require("../../../services/socket.service").default;
+		const broker = new ServiceBroker({ logger: false });
+		const svc: any = broker.createService(SS);
+		const emit = jest.fn();
+		const self = { broker, io: { of: () => ({ emit }) }, sleep: jest.fn() };
+		const handler = svc.schema.actions.search.handler;
+		m.resolve.mockResolvedValue(host);
+		await handler.call(self, { params: { query: {} } });
+		expect(m.resolve).toHaveBeenCalled();
+		expect(m.Ctor).toHaveBeenCalledWith(expect.objectContaining({ hostname: "h:1", password: "SECRET_PW" }));
+		m.resolve.mockRejectedValue(new Error("not configured"));
+		await expect(handler.call(self, { params: { query: {} } })).rejects.toThrow("Search failed");
+		expect(emit).toHaveBeenCalledWith("searchError", "not configured");
+	});
+});

@@ -138,18 +138,19 @@ export default class SocketService extends Service {
 						const { query, namespace } = ctx.params;
 						const namespacedInstance = this.io.of(namespace || "/");
 						let config = ctx.params.config;
-						if (!config) {
-							// Credentials omitted by the client: read them from settings.
-							const h = await resolveAirDCPPHost(this.broker);
-							config = {
-								protocol: h.protocol,
-								hostname: `${h.hostname}:${h.port}`,
-								username: h.username,
-								password: h.password,
-							};
-						}
-						const ADCPPSocket = new AirDCPPSocket(config);
+						let ADCPPSocket: AirDCPPSocket;
 						try {
+							if (!config) {
+								// Credentials omitted by the client: read them from settings.
+								const h = await resolveAirDCPPHost(this.broker);
+								config = {
+									protocol: h.protocol,
+									hostname: `${h.hostname}:${h.port}`,
+									username: h.username,
+									password: h.password,
+								};
+							}
+							ADCPPSocket = new AirDCPPSocket(config);
 							await ADCPPSocket.connect();
 							const instance = await ADCPPSocket.post(
 								"search",

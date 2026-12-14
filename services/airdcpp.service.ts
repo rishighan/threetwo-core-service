@@ -35,9 +35,10 @@ export default class AirDCPPService extends Service {
 							};
 						}>
 					) => {
+						// Settings / not-configured errors must surface, not be swallowed.
+						const { hostname, protocol, port, username, password } =
+							await resolveAirDCPPHost(this.broker, ctx.params.host);
 						try {
-							const { hostname, protocol, port, username, password } =
-								await resolveAirDCPPHost(this.broker, ctx.params.host);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,
@@ -45,8 +46,9 @@ export default class AirDCPPService extends Service {
 								password,
 							});
 							 return await airDCPPSocket.connect();
-						} catch (err) {
-							console.error(err);
+						} catch (err: any) {
+							// Message only: never print the error object (may carry options).
+							console.error("AirDC++ initialize failed:", err?.message);
 						}
 					},
 				},

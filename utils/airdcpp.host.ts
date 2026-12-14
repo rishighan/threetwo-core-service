@@ -1,4 +1,5 @@
 import type { ServiceBroker } from "moleculer";
+import { Errors } from "moleculer";
 
 export interface AirDCPPHost {
 	protocol: string;
@@ -22,9 +23,18 @@ export async function resolveAirDCPPHost(
 ): Promise<AirDCPPHost> {
 	if (host) return host as AirDCPPHost;
 	const s: Record<string, any> = await broker.call("settings.get", { keys: KEYS });
+	const hostname = s["acquisition.airdcpp.hostname"];
+	if (typeof hostname !== "string" || hostname.trim() === "") {
+		// Name only the setting key; never include values.
+		throw new Errors.MoleculerClientError(
+			"AirDC++ not configured (acquisition.airdcpp.hostname)",
+			422,
+			"NOT_CONFIGURED"
+		);
+	}
 	return {
 		protocol: s["acquisition.airdcpp.protocol"],
-		hostname: s["acquisition.airdcpp.hostname"],
+		hostname,
 		port: String(s["acquisition.airdcpp.port"]),
 		username: s["acquisition.airdcpp.username"],
 		password: s["acquisition.airdcpp.password"],
