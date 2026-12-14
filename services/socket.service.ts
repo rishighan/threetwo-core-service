@@ -9,6 +9,7 @@ const { MoleculerError } = require("moleculer").Errors;
 const SocketIOService = require("moleculer-io");
 const { v4: uuidv4 } = require("uuid");
 import AirDCPPSocket from "../shared/airdcpp.socket";
+import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import type { Socket as IOSocket } from "socket.io";
 import { namespace } from "../moleculer.config";
 
@@ -131,11 +132,22 @@ export default class SocketService extends Service {
 				search: {
 					params: {
 						query: "object",
-						config: "object",
+						config: { type: "object", optional: true },
 					},
 					async handler(ctx) {
-						const { query, config, namespace } = ctx.params;
+						const { query, namespace } = ctx.params;
 						const namespacedInstance = this.io.of(namespace || "/");
+						let config = ctx.params.config;
+						if (!config) {
+							// Credentials omitted by the client: read them from settings.
+							const h = await resolveAirDCPPHost(this.broker);
+							config = {
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							};
+						}
 						const ADCPPSocket = new AirDCPPSocket(config);
 						try {
 							await ADCPPSocket.connect();

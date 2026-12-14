@@ -8,6 +8,7 @@ import {
 } from "moleculer";
 import axios from "axios";
 import AirDCPPSocket from "../shared/airdcpp.socket";
+import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 
 export default class AirDCPPService extends Service {
 	// @ts-ignore
@@ -25,7 +26,7 @@ export default class AirDCPPService extends Service {
 					rest: "POST /initialize",
 					handler: async (
 						ctx: Context<{
-							host: {
+							host?: {
 								hostname: string;
 								port: string;
 								protocol: string;
@@ -35,15 +36,8 @@ export default class AirDCPPService extends Service {
 						}>
 					) => {
 						try {
-							const {
-								host: {
-									hostname,
-									protocol,
-									port,
-									username,
-									password,
-								},
-							} = ctx.params;
+							const { hostname, protocol, port, username, password } =
+								await resolveAirDCPPHost(this.broker, ctx.params.host);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,
@@ -61,7 +55,7 @@ export default class AirDCPPService extends Service {
 					timeout: 70000,
 					handler: async (
 						ctx: Context<{
-							host: {
+							host?: {
 								hostname: string;
 								port: string;
 								protocol: string;
@@ -70,16 +64,9 @@ export default class AirDCPPService extends Service {
 							};
 						}>
 					) => {
-						const {
-							host: {
-								hostname,
-								port,
-								protocol,
-								username,
-								password,
-							},
-						} = ctx.params;
 						try {
+							const { hostname, port, protocol, username, password } =
+								await resolveAirDCPPHost(this.broker, ctx.params.host);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,
@@ -98,7 +85,7 @@ export default class AirDCPPService extends Service {
 					timeout: 20000,
 					handler: async (
 						ctx: Context<{
-							host: {
+							host?: {
 								hostname;
 								port;
 								protocol;
@@ -109,16 +96,9 @@ export default class AirDCPPService extends Service {
 						}>
 					) => {
 						try {
-							const {
-								host: {
-									hostname,
-									port,
-									protocol,
-									username,
-									password,
-								},
-								dcppSearchQuery,
-							} = ctx.params;
+							const { dcppSearchQuery } = ctx.params;
+							const { hostname, port, protocol, username, password } =
+								await resolveAirDCPPHost(this.broker, ctx.params.host);
 							const airDCPPSocket = new AirDCPPSocket({
 								protocol,
 								hostname: `${hostname}:${port}`,
