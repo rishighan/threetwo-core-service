@@ -367,6 +367,7 @@ export default class SettingsService extends Service {
 				},
 			},
 			started: async () => {
+				let reason = "the key file in USERDATA_DIRECTORY is unreadable, invalid, or the directory is not writable";
 				try {
 					this.secretKey = loadSecretKey({
 						envKey: process.env.SETTINGS_SECRET_KEY,
@@ -374,9 +375,10 @@ export default class SettingsService extends Service {
 					});
 				} catch {
 					this.secretKey = null;
+					reason = "SETTINGS_SECRET_KEY is invalid: it must be base64 encoding of exactly 32 bytes (e.g. `openssl rand -base64 32`)";
 				}
 				if (!this.secretKey) {
-					this.logger.warn("Settings secret storage unavailable; secrets cannot be stored or decrypted");
+					this.logger.warn(`Settings secret storage unavailable; secrets cannot be stored or decrypted. Reason: ${reason}`);
 				} else {
 					await this.seedFromLegacy();
 				}
