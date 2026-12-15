@@ -150,3 +150,46 @@ describe("settings service legacy shim", () => {
 		void real;
 	});
 });
+
+describe("settings service late legacy migration", () => {
+	const broker = new ServiceBroker({ logger: false });
+	const key = randomBytes(32);
+	const saved = { ...process.env };
+	let service: any;
+	let store: InMemorySettingsStore;
+
+	beforeAll(async () => {
+		process.env.SETTINGS_SECRET_KEY = key.toString("base64");
+		mockLegacy.findOne.mockReturnValue({ lean: async () => null });
+		service = broker.createService(SettingsService as any);
+		await broker.start();
+	});
+	afterAll(async () => {
+		process.env = saved;
+		await broker.stop();
+	});
+
+	it("migrates legacy credentials when the key appears after a keyless v1 patch, without overwriting", async () => {
+		store = new InMemorySettingsStore();
+		service.store = store;
+		mockLegacy.findOne.mockReset().mockReturnValue({ lean: async () => legacyDoc });
+		service.secretKey = null;
+		await service.applyPatch(0, { "network.tor.enabled": true });
+		expect((await store.load()).version).toBe(1);
+		service.secretKey = key;
+		await service.seedFromLegacy();
+		const got: any = await broker.call("settings.get", {
+			keys: ["acquisition.qbittorrent.password", "acquisition.qbittorrent.hostname", "network.tor.enabled"],
+		});
+		expect(got["acquisition.qbittorrent.password"]).toBe("pw");
+		expect(got["acquisition.qbittorrent.hostname"]).toBe("qb.local");
+		expect(got["network.tor.enabled"]).toBe(true);
+		// A stored value is never overwritten, and a second run is a no-op.
+		await service.applyPatch((await store.load()).version, { "acquisition.qbittorrent.hostname": "other" });
+		const v = (await store.load()).version;
+		await service.seedFromLegacy();
+		expect((await store.load()).version).toBe(v);
+		const again: any = await broker.call("settings.get", { keys: ["acquisition.qbittorrent.hostname"] });
+		expect(again["acquisition.qbittorrent.hostname"]).toBe("other");
+	});
+});

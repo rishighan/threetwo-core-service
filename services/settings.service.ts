@@ -25,7 +25,7 @@ import { createTestHandlers, TestHandler } from "../utils/settings/test-handlers
 import { toLegacy, fromLegacySave, seedChangesFromLegacy } from "../utils/settings/legacy-shim";
 import { maskSecrets } from "../utils/settings/mask-secrets";
 import { registry } from "../utils/settings/registry";
-import { resolveAll, resolvePlain, resolveSources, StoredDoc } from "../utils/settings/resolve";
+import { getStored, resolveAll, resolvePlain, resolveSources, StoredDoc } from "../utils/settings/resolve";
 import { loadSecretKey, encryptSecret } from "../utils/settings/crypto";
 import {
 	MongoSettingsStore,
@@ -501,10 +501,23 @@ export default class SettingsService extends Service {
 		if (!this.secretKey) return;
 		try {
 			const doc = await this.store.load();
-			if (doc.version !== 0) return;
-			const changes = await this.legacySeedChanges();
+			let changes = await this.legacySeedChanges();
+			if (doc.version !== 0) {
+				// A keyless patch may have moved the store past v0 before legacy data could be
+				// migrated. Seed per client, only when the store holds nothing for that client yet,
+				// so stored values (and deliberate resets) are never overwritten.
+				const clientOf = (k: string) => k.split(".").slice(0, 3).join(".");
+				const occupied = new Set<string>();
+				for (const def of registry.defs) {
+					const v = getStored(doc, def.key);
+					if (v !== undefined && v !== null) occupied.add(clientOf(def.key));
+				}
+				changes = Object.fromEntries(
+					Object.entries(changes).filter(([k]) => !occupied.has(clientOf(k)))
+				);
+			}
 			if (!Object.keys(changes).length) return;
-			await this.applyPatch(0, changes);
+			await this.applyPatch(doc.version, changes);
 		} catch (err: any) {
 			// A concurrent seed (409 / VersionConflictError) is a no-op. Never log values.
 			if (err instanceof VersionConflictError || err?.type === "VERSION_CONFLICT") return;
