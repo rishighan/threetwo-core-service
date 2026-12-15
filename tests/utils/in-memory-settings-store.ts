@@ -39,6 +39,10 @@ export class InMemorySettingsStore implements SettingsStore {
 		return clone(next);
 	}
 
+	async markLegacyMigrated(at: Date): Promise<void> {
+		this.doc = { ...this.doc, legacyMigratedAt: at };
+	}
+
 	async audit(entries: { key: string; action: "set" | "reset"; at: Date }[]): Promise<void> {
 		this.auditLog.push(...entries.map(({ key, action, at }) => ({ key, action, at })));
 	}

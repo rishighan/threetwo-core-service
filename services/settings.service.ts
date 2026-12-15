@@ -501,12 +501,14 @@ export default class SettingsService extends Service {
 		if (!this.secretKey) return;
 		try {
 			const doc = await this.store.load();
+			// Migration runs at most once: a cleared key must not be resurrected from the legacy doc.
+			if (doc.legacyMigratedAt) return;
 			let changes = await this.legacySeedChanges();
 			if (doc.version !== 0) {
 				// A keyless patch may have moved the store past v0 before legacy data could be
-				// migrated. Seed per client, only when the store holds nothing for that client yet,
-				// so stored values (and deliberate resets) are never overwritten.
-				const clientOf = (k: string) => k.split(".").slice(0, 3).join(".");
+				// migrated. Seed per client (acquisition.<client>), only when the store holds nothing
+				// for that client, so a partly configured client never mixes old and new values.
+				const clientOf = (k: string) => k.split(".").slice(0, 2).join(".");
 				const occupied = new Set<string>();
 				for (const def of registry.defs) {
 					const v = getStored(doc, def.key);
@@ -516,8 +518,8 @@ export default class SettingsService extends Service {
 					Object.entries(changes).filter(([k]) => !occupied.has(clientOf(k)))
 				);
 			}
-			if (!Object.keys(changes).length) return;
-			await this.applyPatch(doc.version, changes);
+			if (Object.keys(changes).length) await this.applyPatch(doc.version, changes);
+			await this.store.markLegacyMigrated(new Date());
 		} catch (err: any) {
 			// A concurrent seed (409 / VersionConflictError) is a no-op. Never log values.
 			if (err instanceof VersionConflictError || err?.type === "VERSION_CONFLICT") return;

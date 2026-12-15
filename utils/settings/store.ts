@@ -18,6 +18,8 @@ export interface SettingsStore {
 		at: Date
 	): Promise<StoredDoc>;
 	audit(entries: { key: string; action: "set" | "reset"; at: Date }[]): Promise<void>;
+	/** Record that the legacy migration is done. Does not change `version`. */
+	markLegacyMigrated(at: Date): Promise<void>;
 }
 
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
@@ -108,6 +110,26 @@ export class MongoSettingsStore implements SettingsStore {
 		return toDoc(res);
 	}
 
+	async markLegacyMigrated(at: Date): Promise<void> {
+		try {
+			await this.model.updateOne(
+				{ _id: SETTINGS_DOC_ID },
+				{
+					$set: { legacyMigratedAt: at },
+					$setOnInsert: { version: 0, schemaVersion: SETTINGS_SCHEMA_VERSION },
+				},
+				{ upsert: true }
+			);
+		} catch (err: any) {
+			// Concurrent first insert: the other writer created the doc; set the marker on it.
+			if (err && err.code === 11000) {
+				await this.model.updateOne({ _id: SETTINGS_DOC_ID }, { $set: { legacyMigratedAt: at } });
+				return;
+			}
+			throw err;
+		}
+	}
+
 	async audit(entries: { key: string; action: "set" | "reset"; at: Date }[]): Promise<void> {
 		if (!entries.length) return;
 		await this.auditModel.insertMany(
@@ -121,5 +143,6 @@ function toDoc(raw: any): StoredDoc {
 	const doc: StoredDoc = { version: raw.version ?? 0, values: raw.values ?? {} };
 	if (raw.schemaVersion !== undefined) doc.schemaVersion = raw.schemaVersion;
 	if (raw.meta !== undefined) doc.meta = raw.meta;
+	if (raw.legacyMigratedAt) doc.legacyMigratedAt = raw.legacyMigratedAt;
 	return doc;
 }

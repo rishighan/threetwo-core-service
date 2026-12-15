@@ -5,6 +5,8 @@ import { decryptSecret, isEncrypted } from "./crypto";
 export interface StoredDoc {
 	version: number;
 	schemaVersion?: number;
+	/** Set once the legacy-collection migration has run; never set via the patch API. */
+	legacyMigratedAt?: Date;
 	values: Record<string, unknown>;
 	/** Per-setting metadata nested by key path like `values`, e.g. `{ a: { b: { updatedAt } } }`. */
 	meta?: Record<string, unknown>;

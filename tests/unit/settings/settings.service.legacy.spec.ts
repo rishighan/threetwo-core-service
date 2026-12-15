@@ -192,4 +192,59 @@ describe("settings service late legacy migration", () => {
 		const again: any = await broker.call("settings.get", { keys: ["acquisition.qbittorrent.hostname"] });
 		expect(again["acquisition.qbittorrent.hostname"]).toBe("other");
 	});
+
+	const lateSetup = async () => {
+		store = new InMemorySettingsStore();
+		service.store = store;
+		mockLegacy.findOne.mockReset().mockReturnValue({
+			lean: async () => ({ ...legacyDoc, prowlarr: { client: { host: { protocol: "http", hostname: "pr.local", port: "9696" }, apiKey: "pk" } } }),
+		});
+		service.secretKey = null;
+	};
+
+	it("a client with partial store values is not seeded (no mixed old/new config)", async () => {
+		await lateSetup();
+		await service.applyPatch(0, { "acquisition.qbittorrent.hostname": "new.local" });
+		service.secretKey = key;
+		await service.seedFromLegacy();
+		const got: any = await broker.call("settings.get", {
+			keys: ["acquisition.qbittorrent.hostname", "acquisition.qbittorrent.port", "acquisition.qbittorrent.password", "acquisition.prowlarr.hostname", "acquisition.prowlarr.apiKey"],
+		});
+		expect(got["acquisition.qbittorrent.hostname"]).toBe("new.local");
+		const stored: any = (await store.load()).values;
+		expect(stored.acquisition.qbittorrent.port).toBeUndefined();
+		expect(stored.acquisition.qbittorrent.username).toBeUndefined();
+		expect(stored.acquisition.qbittorrent.password).toBeUndefined();
+		// An untouched client is seeded.
+		expect(got["acquisition.prowlarr.hostname"]).toBe("pr.local");
+		expect(got["acquisition.prowlarr.apiKey"]).toBe("pk");
+	});
+
+	it("migration runs once: a cleared key stays cleared across restarts, no version bump or audit", async () => {
+		await lateSetup();
+		service.secretKey = key;
+		await service.seedFromLegacy();
+		const after = await store.load();
+		await service.applyPatch(after.version, { "acquisition.prowlarr.apiKey": null });
+		const cleared = await store.load();
+		const auditLen = store.auditLog.length;
+		await service.seedFromLegacy();
+		await service.seedFromLegacy();
+		const end = await store.load();
+		expect(end.version).toBe(cleared.version);
+		expect(store.auditLog.length).toBe(auditLen);
+		const got: any = await broker.call("settings.get", { keys: ["acquisition.prowlarr.apiKey"] });
+		expect(got["acquisition.prowlarr.apiKey"]).toBeUndefined();
+	});
+
+	it("fresh install with nothing to migrate marks done without bumping version", async () => {
+		store = new InMemorySettingsStore();
+		service.store = store;
+		service.secretKey = key;
+		mockLegacy.findOne.mockReset().mockReturnValue({ lean: async () => null });
+		await service.seedFromLegacy();
+		const d = await store.load();
+		expect(d.version).toBe(0);
+		expect(d.legacyMigratedAt).toBeTruthy();
+	});
 });
