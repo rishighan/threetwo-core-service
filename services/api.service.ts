@@ -5,6 +5,34 @@ import { Service, ServiceBroker, ServiceSchema, Context } from "moleculer";
 import ApiGateway from "moleculer-web";
 import debounce from "lodash/debounce";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
+import { isAllowedOrigin } from "../utils/cors.utils";
+
+/**
+ * The only actions reachable over REST at /api: the ones the threetwo frontend
+ * calls. Sibling services use the broker, not the gateway. Destructive or
+ * internal actions (library.flushDB, search.deleteElasticSearchIndices,
+ * jobqueue.*, library imports/reconcile, settings.get, ...) are left out.
+ */
+export const API_WHITELIST = [
+  "library.getHealthInformation",
+  "library.walkFolders",
+  "library.uncompressFullArchive",
+  "library.applyComicVineMetadata",
+  "library.getBundles",
+  "library.getComicBooks",
+  "library.getComicBookById",
+  "library.getComicBooksByIds",
+  "library.rawImportToDB",
+  "search.issue",
+  "settings.registry",
+  "settings.values",
+  "settings.patch",
+  "settings.test",
+  "settings.getDirectoryStatus",
+  "imagetransformation.analyze",
+  "torrentjobs.getTorrentData",
+  "airdcpp.getHubs",
+];
 
 /**
  * ApiService exposes REST endpoints and watches the comics directory for changes.
@@ -38,9 +66,9 @@ export default class ApiService extends Service {
         routes: [
           {
             path: "/api",
-            whitelist: ["**"],
+            whitelist: API_WHITELIST,
             cors: {
-              origin: "*",
+              origin: isAllowedOrigin,
               methods: ["GET", "OPTIONS", "POST", "PUT", "DELETE"],
               allowedHeaders: ["*"],
               exposedHeaders: [],
@@ -60,13 +88,13 @@ export default class ApiService extends Service {
               json: { strict: false, limit: "1MB" },
               urlencoded: { extended: true, limit: "1MB" },
             },
-            mappingPolicy: "all",
+            mappingPolicy: "restrict",
             logging: true,
           },
           {
             path: "/graphql",
             cors: {
-              origin: "*",
+              origin: isAllowedOrigin,
               methods: ["GET", "OPTIONS", "POST"],
               allowedHeaders: ["*"],
               exposedHeaders: [],
@@ -75,7 +103,6 @@ export default class ApiService extends Service {
             },
             aliases: {
               "POST /": "graphql.graphql",
-              "GET /": "graphql.graphql",
               "GET /health": "graphql.checkRemoteSchema",
             },
             mappingPolicy: "restrict",
@@ -86,7 +113,7 @@ export default class ApiService extends Service {
           {
             path: "/userdata",
             cors: {
-              origin: "*",
+              origin: isAllowedOrigin,
               methods: ["GET", "OPTIONS"],
               allowedHeaders: ["*"],
               exposedHeaders: [],
@@ -98,7 +125,7 @@ export default class ApiService extends Service {
           {
             path: "/comics",
             cors: {
-              origin: "*",
+              origin: isAllowedOrigin,
               methods: ["GET", "OPTIONS"],
               allowedHeaders: ["*"],
               exposedHeaders: [],
@@ -106,10 +133,6 @@ export default class ApiService extends Service {
               maxAge: 3600,
             },
             use: [ApiGateway.serveStatic(path.resolve(COMICS_DIRECTORY))],
-          },
-          {
-            path: "/logs",
-            use: [ApiGateway.serveStatic("logs")],
           },
           {
             path: "/api/openapi",
@@ -151,8 +174,9 @@ export default class ApiService extends Service {
           },
         ],
         log4XXResponses: false,
-        logRequestParams: true,
-        logResponseData: true,
+        // Request bodies can carry settings secrets: do not log them.
+        logRequestParams: null,
+        logResponseData: null,
         assets: { folder: "public", options: {} },
       } as any,
       events: {

@@ -1693,7 +1693,8 @@ export default class ImportService extends Service {
 				 * `search.deleteElasticSearchIndices`.
 				 */
 				flushDB: {
-					rest: "POST /flushDB",
+					// Destructive: broker-only, never on the gateway.
+					visibility: "public",
 					params: {},
 					handler: async (ctx: Context<{}>) => {
 						// Clear any stale import sessions so subsequent imports are not blocked

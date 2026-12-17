@@ -177,7 +177,8 @@ export default class SettingsService extends Service {
 					},
 				},
 				deleteElasticSearchIndices: {
-					rest: "GET /deleteElasticSearchIndices",
+					// Destructive: broker-only (library.flushDB), never on the gateway.
+					visibility: "public",
 					params: {},
 					handler: async (ctx: Context<{}>) => {
 						return await eSClient.indices.delete({

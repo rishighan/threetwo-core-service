@@ -12,9 +12,9 @@ import {
 import { isNil, isUndefined } from "lodash";
 import { pubClient } from "../config/redis.config";
 import path from "path";
+import { ENQUEUE_PARAMS } from "../constants/jobqueue";
 const { MoleculerError } = require("moleculer").Errors;
 
-console.log(process.env.REDIS_URI);
 export default class JobQueueService extends Service {
 	public constructor(public broker: ServiceBroker) {
 		super(broker);
@@ -53,7 +53,9 @@ export default class JobQueueService extends Service {
 
 				enqueue: {
 					queue: true,
-					rest: "GET /enqueue",
+					// Callable by other services, never published on the gateway.
+					visibility: "public",
+					params: ENQUEUE_PARAMS,
 					handler: async (
 						ctx: Context<{ action: string; description: string }>
 					) => {
