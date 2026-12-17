@@ -29,6 +29,22 @@ export const WANTED_UNIQUE_INDEX = {
 	},
 } as const;
 
+/**
+ * Unique index for pull-list wants (source locg, no volume id): one want per LoCG comic id.
+ * Created and verified by the wanted-split migration, like WANTED_UNIQUE_INDEX.
+ */
+export const LOCG_WANT_UNIQUE_INDEX = {
+	keys: { "sourcedMetadata.locg.id": 1 },
+	options: {
+		unique: true,
+		partialFilterExpression: {
+			"acquisition.source.wanted": true,
+			"wanted.source": "locg",
+			"sourcedMetadata.locg.id": { $type: "string" },
+		},
+	},
+} as const;
+
 export const WANT_SOURCES = ["comicvine", "metron", "gcd", "locg"] as const;
 export const WANT_KINDS = ["issue", "trade", "series", "arc"] as const;
 

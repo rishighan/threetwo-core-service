@@ -1,4 +1,16 @@
-import { WANTED_UNIQUE_INDEX, wantedKey } from "../../utils/wanted.utils";
+import { LOCG_WANT_UNIQUE_INDEX, WANTED_UNIQUE_INDEX, wantedKey } from "../../utils/wanted.utils";
+
+describe("LOCG_WANT_UNIQUE_INDEX", () => {
+	it("is unique per LoCG id, only for flagged locg-source wants with a string id", () => {
+		expect(LOCG_WANT_UNIQUE_INDEX.keys).toEqual({ "sourcedMetadata.locg.id": 1 });
+		expect(LOCG_WANT_UNIQUE_INDEX.options.unique).toBe(true);
+		expect(LOCG_WANT_UNIQUE_INDEX.options.partialFilterExpression).toEqual({
+			"acquisition.source.wanted": true,
+			"wanted.source": "locg",
+			"sourcedMetadata.locg.id": { $type: "string" },
+		});
+	});
+});
 
 const want = (issue?: any) => ({
 	wanted: { source: "comicvine", volume: { id: 4050 }, issue },

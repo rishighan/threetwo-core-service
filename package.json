@@ -13,7 +13,8 @@
     "dc:up": "docker-compose up --build -d",
     "dc:logs": "docker-compose logs -f",
     "dc:down": "docker-compose down",
-    "migrate:indexes": "ts-node migrations/add-import-indexes.ts"
+    "migrate:indexes": "ts-node migrations/add-import-indexes.ts",
+    "migrate:wanted-split": "ts-node migrations/wanted-split.ts"
   },
   "keywords": [
     "microservices",
