@@ -4,7 +4,7 @@
  * part-way leaves data that the next run finishes (inserts dedupe against existing wants).
  */
 import { buildCanonicalMetadata, ResolutionPreferences } from "./metadata.resolution.utils";
-import { isOwned, validateWant, wantDoc, wantedKey, wantSourcedMetadata } from "./wanted.utils";
+import { isOwned, kindFormat, validateWant, wantDoc, wantedKey, wantSourcedMetadata } from "./wanted.utils";
 
 export type Update = { filter: { _id: any }; set?: Record<string, any>; unset?: Record<string, ""> };
 export type Plan = { insert: any[]; update: Update[]; delete: any[] };
@@ -31,7 +31,7 @@ export const LEGACY_CLEANUP_FILTER = {
 };
 
 /** Legacy wants were picked as issues by the user on the Search page. */
-export const ISSUE_FORMAT = { value: "issue", provenance: { source: "manual" }, userOverride: false };
+export const ISSUE_FORMAT = kindFormat("issue");
 
 /** Number, or null for missing / non-numeric ids ("" is missing, not 0). */
 export const toId = (v: any): number | null =>
@@ -82,9 +82,7 @@ export const splitWantedVolume = (doc: any, prefs: ResolutionPreferences): Plan 
 			plan.insert.push(buildWant({ source: src, kind: "series", volume: vol, raw: doc.sourcedMetadata?.[src] }, prefs));
 		}
 		for (const issue of listed) {
-			const w = buildWant({ source: src, kind: "issue", volume: vol, issue, raw: legacyIssueRaw(issue, volumeData) }, prefs);
-			w.canonicalMetadata.format ??= ISSUE_FORMAT;
-			plan.insert.push(w);
+			plan.insert.push(buildWant({ source: src, kind: "issue", volume: vol, issue, raw: legacyIssueRaw(issue, volumeData) }, prefs));
 		}
 	} catch {
 		return emptyPlan(); // e.g. an unknown source: leave the doc for the owner

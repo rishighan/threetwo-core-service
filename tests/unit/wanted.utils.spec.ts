@@ -124,6 +124,11 @@ describe("wantDoc and wantFilter", () => {
 		expect(doc.canonicalMetadata.title).toEqual({ value: "T" });
 	});
 
+	it.each(["issue", "trade"])("without a source format, a %s want takes its kind, from its source", (kind) => {
+		const doc = wantDoc(validateWant(req({ kind })), { title: { value: "T" } });
+		expect(doc.canonicalMetadata.format).toEqual({ value: kind, provenance: { source: "manual" }, userOverride: false });
+	});
+
 	it.each(["series", "arc"])("locks format %s with userOverride and has no issue", (kind) => {
 		const doc = wantDoc(validateWant(req({ kind, issue: undefined })), canonical);
 		expect(doc.wanted.issue).toBeNull();

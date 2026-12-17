@@ -85,13 +85,17 @@ export const wantSourcedMetadata = (w: Want) => {
 	return { [w.source]: { ...w.raw, ...(w.locgId ? { id: w.locgId } : {}) } };
 };
 
+/** A format taken from the want's kind, which the user chose: provenance manual, not locked. */
+export const kindFormat = (kind: string) => ({ value: kind, provenance: { source: "manual" }, userOverride: false });
+
 /** Document inserted for a new want. `canonical` is built from wantSourcedMetadata. */
 export const wantDoc = (w: Want, canonical: any = {}) => {
-	// A series/arc is a want-level fact: lock it so a canonical rebuild keeps it.
+	// A series/arc is a want-level fact: lock it so a canonical rebuild keeps it. An issue/trade
+	// takes its format from the source record, else from its kind (an expanded series issue has no record).
 	const format =
 		w.kind === "series" || w.kind === "arc"
-			? { value: w.kind, provenance: { source: "manual" }, userOverride: true }
-			: canonical.format;
+			? { ...kindFormat(w.kind), userOverride: true }
+			: canonical.format ?? kindFormat(w.kind);
 	return {
 		wanted: {
 			source: w.source,

@@ -83,7 +83,10 @@ describe("expandSeries", () => {
 			ok: true, state: "expanded", created: 2, skipped: 0, owned: 1, deferred: 0,
 		});
 		expect(m.docs.filter((d) => d.wanted?.issue).map((d) => d.wanted.issue.id)).toEqual([101, 103]);
-		expect(m.docs[2]).toMatchObject({ acquisition: { source: { wanted: true } }, canonicalMetadata: { title: { value: "t" } } });
+		expect(m.docs[2]).toMatchObject({
+			acquisition: { source: { wanted: true } },
+			canonicalMetadata: { title: { value: "t" }, format: { value: "issue", provenance: { source: "manual" }, userOverride: false } },
+		});
 		expect(await expandSeries(m, input, canonical)).toMatchObject({ created: 0, skipped: 2, owned: 1 });
 		expect(m.create).toHaveBeenCalledTimes(2);
 	});
