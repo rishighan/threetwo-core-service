@@ -53,3 +53,105 @@ describe("WANTED_UNIQUE_INDEX", () => {
 		});
 	});
 });
+
+import { isOwned, placeWant, validateWant, wantDoc, wantFilter } from "../../utils/wanted.utils";
+
+const req = (o: any = {}) => ({
+	source: "comicvine",
+	kind: "issue",
+	volume: { id: 4050, name: "Saga", evil: "x" },
+	issue: { id: 99, issueNumber: 7, coverDate: "2020-01-01" },
+	...o,
+});
+
+describe("validateWant", () => {
+	it("keeps only whitelisted fields and stringifies issueNumber", () => {
+		const w = validateWant(req({ extra: { $where: "1" } }));
+		expect(w.volume).toEqual({ id: 4050, name: "Saga", url: undefined, image: undefined });
+		expect(w.issue).toEqual({ id: 99, issueNumber: "7", coverDate: "2020-01-01" });
+		expect(w).not.toHaveProperty("extra");
+	});
+
+	it.each([
+		["bad source", req({ source: "x" })],
+		["bad kind", req({ kind: "run" })],
+		["no volume id", req({ volume: {} })],
+		["issue want without issue id", req({ issue: undefined })],
+		["trade want without issue id", req({ kind: "trade", issue: {} })],
+		["non-object raw", req({ raw: "str" })],
+		["no input", undefined],
+	])("rejects %s", (_n, input) => {
+		expect(() => validateWant(input)).toThrow();
+	});
+
+	it("accepts a series want without an issue and a locg want by locgId", () => {
+		expect(validateWant(req({ kind: "series", issue: undefined })).issue).toBeNull();
+		expect(() => validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 } })).not.toThrow();
+	});
+});
+
+describe("wantDoc and wantFilter", () => {
+	const canonical = { format: { value: "issue" }, title: { value: "T" } };
+
+	it("sets the want flag and issue, and keeps the canonical format for an issue", () => {
+		const doc = wantDoc(validateWant(req()), canonical);
+		expect(doc.acquisition.source.wanted).toBe(true);
+		expect(doc.wanted.issue).toEqual({ id: 99, issueNumber: "7", coverDate: "2020-01-01" });
+		expect(doc.canonicalMetadata.format.value).toBe("issue");
+		expect(doc.canonicalMetadata.title).toEqual({ value: "T" });
+	});
+
+	it.each(["series", "arc"])("locks format %s with userOverride and has no issue", (kind) => {
+		const doc = wantDoc(validateWant(req({ kind, issue: undefined })), canonical);
+		expect(doc.wanted.issue).toBeNull();
+		expect(doc.canonicalMetadata.format).toMatchObject({ value: kind, userOverride: true });
+	});
+
+	it("filter and wantedKey agree on identity", () => {
+		const w = validateWant(req());
+		expect(wantFilter(w)).toEqual({ "wanted.source": "comicvine", "wanted.volume.id": 4050, "wanted.issue.id": 99 });
+		expect(wantedKey(wantDoc(w))).toBe("comicvine:4050:99");
+		expect(wantFilter(validateWant(req({ kind: "series", issue: undefined })))["wanted.issue.id"]).toBeNull();
+	});
+
+	it("filters a pull-list want by locg id", () => {
+		const w = validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 } });
+		expect(wantFilter(w)).toEqual({ "sourcedMetadata.locg.id": "5" });
+	});
+});
+
+describe("placeWant", () => {
+	const model = (found: any, create = jest.fn()) => ({
+		findOne: () => ({ lean: async () => found }),
+		create,
+	});
+	const w = validateWant(req());
+
+	it("creates a new want", async () => {
+		const m = model(null);
+		expect(await placeWant(m, w, {})).toEqual({ ok: true, state: "created" });
+		expect(m.create).toHaveBeenCalledTimes(1);
+	});
+
+	it("is idempotent: an existing want is left alone", async () => {
+		const m = model({ wanted: {} });
+		expect(await placeWant(m, w, {})).toEqual({ ok: true, state: "exists" });
+		expect(m.create).not.toHaveBeenCalled();
+	});
+
+	it("refuses a record that already has an imported file", async () => {
+		const m = model({ rawFileDetails: { filePath: "/c/a.cbz" } });
+		expect(await placeWant(m, w, {})).toEqual({ ok: true, state: "owned" });
+		expect(m.create).not.toHaveBeenCalled();
+	});
+
+	it("reports exists when the unique index wins a race, rethrows other errors", async () => {
+		expect(await placeWant(model(null, jest.fn().mockRejectedValue({ code: 11000 })), w, {})).toMatchObject({ state: "exists" });
+		await expect(placeWant(model(null, jest.fn().mockRejectedValue(new Error("db"))), w, {})).rejects.toThrow("db");
+	});
+
+	it("isOwned needs a file path", () => {
+		expect(isOwned({ rawFileDetails: {} })).toBe(false);
+		expect(isOwned(null)).toBe(false);
+	});
+});

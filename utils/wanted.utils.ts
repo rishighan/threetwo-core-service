@@ -28,3 +28,85 @@ export const WANTED_UNIQUE_INDEX = {
 		},
 	},
 } as const;
+
+export const WANT_SOURCES = ["comicvine", "metron", "gcd", "locg"] as const;
+export const WANT_KINDS = ["issue", "trade", "series", "arc"] as const;
+
+const isObject = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Whitelist the client's want request into a clean shape; throws on invalid input.
+ * Nothing else the client sent reaches the document.
+ */
+export const validateWant = (input: any) => {
+	const { source, kind, volume, issue, locgId, raw } = input ?? {};
+	if (!WANT_SOURCES.includes(source)) throw new Error("source must be one of " + WANT_SOURCES.join("|"));
+	if (!WANT_KINDS.includes(kind)) throw new Error("kind must be one of " + WANT_KINDS.join("|"));
+	if (volume?.id == null && !locgId) throw new Error("volume.id (or locgId) is required");
+	if ((kind === "issue" || kind === "trade") && issue?.id == null) throw new Error("issue.id is required for " + kind);
+	if (raw !== undefined && !isObject(raw)) throw new Error("raw must be an object");
+	const { id, name, url, image } = volume ?? {};
+	return {
+		source: source as string,
+		kind: kind as string,
+		volume: volume ? { id, name, url, image } : undefined,
+		issue: issue
+			? { id: issue.id, issueNumber: String(issue.issueNumber ?? ""), coverDate: issue.coverDate }
+			: null,
+		locgId: locgId ? String(locgId) : undefined,
+		raw: raw as any,
+	};
+};
+
+export type Want = ReturnType<typeof validateWant>;
+
+/** sourcedMetadata for a want: the raw source object under its source key (locg also gets its dedupe id). */
+export const wantSourcedMetadata = (w: Want) => {
+	return { [w.source]: { ...w.raw, ...(w.locgId ? { id: w.locgId } : {}) } };
+};
+
+/** Document inserted for a new want. `canonical` is built from wantSourcedMetadata. */
+export const wantDoc = (w: Want, canonical: any = {}) => {
+	// A series/arc is a want-level fact: lock it so a canonical rebuild keeps it.
+	const format =
+		w.kind === "series" || w.kind === "arc"
+			? { value: w.kind, provenance: { source: "manual" }, userOverride: true }
+			: canonical.format;
+	return {
+		wanted: {
+			source: w.source,
+			volume: w.volume,
+			issue: w.issue,
+			markEntireVolumeWanted: w.kind === "series",
+		},
+		acquisition: { source: { wanted: true } },
+		sourcedMetadata: wantSourcedMetadata(w),
+		canonicalMetadata: { ...canonical, format },
+	};
+};
+
+/** Mongo filter finding the single doc a want maps to (same identity as wantedKey). */
+export const wantFilter = (w: Want) =>
+	w.volume?.id != null
+		? {
+				"wanted.source": w.source,
+				"wanted.volume.id": w.volume.id,
+				"wanted.issue.id": w.issue?.id ?? null,
+			}
+		: { "sourcedMetadata.locg.id": w.locgId };
+
+/** A want is owned once a file has been imported into its record. */
+export const isOwned = (doc: any): boolean => !!doc?.rawFileDetails?.filePath;
+
+/** Create the want unless its record exists. Never modifies an existing record. */
+export const placeWant = async (model: any, want: Want, canonical: any) => {
+	const existing = await model.findOne(wantFilter(want)).lean();
+	if (existing) return { ok: true, state: isOwned(existing) ? "owned" : "exists" };
+	try {
+		await model.create(wantDoc(want, canonical));
+	} catch (err: any) {
+		if (err.code === 11000) return { ok: true, state: "exists" }; // lost a race to the unique index
+		throw err;
+	}
+	return { ok: true, state: "created" };
+};

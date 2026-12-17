@@ -463,3 +463,26 @@ export function metadataValuesEqual(a: any, b: any): boolean {
 
 	return false;
 }
+
+/**
+ * Convert UserPreferences model to ResolutionPreferences format
+ * @export function convertPreferences
+ * @param {any} prefs - UserPreferences document
+ * @returns {ResolutionPreferences} Preferences in resolution utility format
+ * @description Transforms UserPreferences model to the format expected by
+ * metadata resolution utilities.
+ */
+export function convertPreferences(prefs: any): ResolutionPreferences {
+	return {
+		sourcePriorities: prefs.sourcePriorities.map((sp: any) => ({
+			source: sp.source,
+			priority: sp.priority,
+			enabled: sp.enabled,
+			fieldOverrides: sp.fieldOverrides,
+		})),
+		conflictResolution: prefs.conflictResolution,
+		minConfidenceThreshold: prefs.minConfidenceThreshold,
+		preferRecent: prefs.preferRecent,
+		fieldPreferences: prefs.fieldPreferences,
+	};
+}

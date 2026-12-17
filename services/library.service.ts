@@ -42,6 +42,9 @@ import {
 } from "moleculer";
 import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
+import UserPreferences from "../models/userpreferences.model";
+import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
+import { placeWant, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
@@ -629,6 +632,26 @@ export default class ImportService extends Service {
 								{ error: error.message }
 							);
 						}
+					},
+				},
+				/**
+				 * Marks one target (issue, trade, series or arc) wanted. Creates one
+				 * comic record per target, keyed like `wantedKey`; never touches an
+				 * existing record. Returns { ok, state: "created"|"exists"|"owned" }.
+				 */
+				markWanted: {
+					rest: "POST /markWanted",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let want;
+						try {
+							want = validateWant(ctx.params);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						const prefs = (await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences();
+						const canonical = buildCanonicalMetadata(wantSourcedMetadata(want), convertPreferences(prefs));
+						return placeWant(Comic, want, canonical);
 					},
 				},
 				/**

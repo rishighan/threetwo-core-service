@@ -28,6 +28,7 @@ describe("API gateway whitelist", () => {
 			expect.arrayContaining([
 				"library.getComicBooks",
 				"library.rawImportToDB",
+				"library.markWanted",
 				"search.issue",
 				"settings.patch",
 				"imagetransformation.analyze",

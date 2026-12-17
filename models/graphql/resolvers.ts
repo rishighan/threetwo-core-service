@@ -19,6 +19,7 @@ import UserPreferences, {
 import {
 	resolveMetadataField,
 	buildCanonicalMetadata,
+	convertPreferences,
 	MetadataField,
 	ResolutionPreferences,
 } from "../../utils/metadata.resolution.utils";
@@ -2148,30 +2149,6 @@ function extractCandidatesForField(
  */
 function getNestedValue(obj: any, path: string): any {
 	return path.split(".").reduce((current, key) => current?.[key], obj);
-}
-
-/**
- * Convert UserPreferences model to ResolutionPreferences format
- * @private
- * @function convertPreferences
- * @param {any} prefs - UserPreferences document
- * @returns {ResolutionPreferences} Preferences in resolution utility format
- * @description Transforms UserPreferences model to the format expected by
- * metadata resolution utilities.
- */
-function convertPreferences(prefs: any): ResolutionPreferences {
-	return {
-		sourcePriorities: prefs.sourcePriorities.map((sp: any) => ({
-			source: sp.source,
-			priority: sp.priority,
-			enabled: sp.enabled,
-			fieldOverrides: sp.fieldOverrides,
-		})),
-		conflictResolution: prefs.conflictResolution,
-		minConfidenceThreshold: prefs.minConfidenceThreshold,
-		preferRecent: prefs.preferRecent,
-		fieldPreferences: prefs.fieldPreferences,
-	};
 }
 
 /**
