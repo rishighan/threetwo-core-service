@@ -32,6 +32,11 @@ describe("toFormat", () => {
 	it.each([
 		["Trade Paperback", "trade"],
 		["Hardcover", "trade"],
+		["Collects #1-6", "trade"],
+		["TPB", "trade"],
+		["collector", "issue"],
+		["collection", "issue"],
+		["trade secrets", "issue"],
 		["Ongoing Series", "issue"],
 		[undefined, "issue"],
 	])("%s -> %s", (text, expected) => expect(toFormat(text)).toBe(expected));
@@ -42,6 +47,11 @@ describe("canonical format", () => {
 		const f = format({ comicvine: { deck: "Collects issues #1-6 in trade paperback" } });
 		expect(f.value).toBe("trade");
 		expect(f.provenance.source).toBe("comicvine");
+	});
+
+	it("ComicVine: a long description is ignored, only the deck counts", () => {
+		const description = "A collection of tales. Collects #1-6 in a trade paperback. ".repeat(20);
+		expect(format({ comicvine: { description } })).toBeUndefined();
 	});
 
 	it("ComicVine: a plain deck is an issue", () => {

@@ -257,7 +257,7 @@ export function mergeArrayField(
 	return allValues;
 }
 
-const TRADE = /trade|\btpb\b|hard\s?cover|graphic novel|collect/i;
+const TRADE = /\b(trade paperback|tpb|hardcover|graphic novel|collects?)\b/i;
 
 /** Normalise a source's format text to the canonical "issue" | "trade". */
 export const toFormat = (text?: string | null): "issue" | "trade" =>
@@ -383,7 +383,7 @@ export function buildCanonicalMetadata(
 		format: [
 			{
 				source: MetadataSource.COMICVINE,
-				pick: (d: any) => toFormat(d.deck || d.description),
+				pick: (d: any) => d.deck && toFormat(d.deck),
 				data: sourcedMetadata.comicvine,
 			},
 			{
@@ -397,7 +397,10 @@ export function buildCanonicalMetadata(
 				data: sourcedMetadata.gcd,
 			},
 		],
-	} as Record<string, any[]>;
+	} as Record<
+		string,
+		Array<{ source: MetadataSource; path?: string; pick?: (d: any) => any; data: any }>
+	>;
 
 	// Resolve each field
 	for (const [fieldName, mappings] of Object.entries(fieldMappings)) {
