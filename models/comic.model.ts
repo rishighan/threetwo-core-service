@@ -644,7 +644,7 @@ const wantedSchema = mongoose.Schema(
  * @property {Object[]} acquisition.torrent - Torrent download tracking
  * @property {string} acquisition.torrent[].infoHash - Torrent info hash
  * @property {string} acquisition.torrent[].name - Torrent name
- * @property {string[]} acquisition.torrent[].announce - Tracker announce URLs
+ * @property {string[]} acquisition.torrent[].announce - Unused: tracker URLs carry passkeys, so none is stored
  * @property {Object} acquisition.usenet - Usenet download tracking
  * @property {string} acquisition.usenet.sourceApplication - Application used for download (e.g., SABnzbd, NZBGet)
  * @property {Date} createdAt - Creation timestamp (added by timestamps option)

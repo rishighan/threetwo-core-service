@@ -1411,29 +1411,22 @@ export default class ImportService extends Service {
 				},
 				/**
 				 * Records a torrent acquisition source against a comic by
-				 * pushing `{ infoHash, name, announce }` onto
+				 * pushing `{ infoHash, name }` onto
 				 * `acquisition.torrent`. Upserts the comic document if it
-				 * doesn't already exist.
+				 * doesn't already exist. The params are never logged and
+				 * `announce` is never stored: tracker URLs and download links
+				 * can carry passkeys and API keys.
 				 */
 				applyTorrentDownloadMetadata: {
 					rest: "POST /applyTorrentDownloadMetadata",
 					handler: async (
 						ctx: Context<{
-							torrentToDownload: any;
 							comicObjectId: String;
 							infoHash: String;
 							name: String;
-							announce: [String];
 						}>
 					) => {
-						const {
-							name,
-							torrentToDownload,
-							comicObjectId,
-							announce,
-							infoHash,
-						} = ctx.params;
-						console.log(JSON.stringify(ctx.params, null, 4));
+						const { name, comicObjectId, infoHash } = ctx.params;
 						try {
 							return await Comic.findByIdAndUpdate(
 								new ObjectId(comicObjectId),
@@ -1442,7 +1435,6 @@ export default class ImportService extends Service {
 										"acquisition.torrent": {
 											infoHash,
 											name,
-											announce,
 										},
 									},
 								},
