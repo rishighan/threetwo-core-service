@@ -213,13 +213,14 @@ export const safeLink = (link: string): string | null => {
 		return kept.has("xt") ? `magnet:?${kept}` : null;
 	}
 	let url: URL;
+	let segments: string[];
 	try {
 		url = new URL(link);
+		segments = url.pathname.split("/").map((p) => decodeURIComponent(p).replace(/\.\w{1,8}$/, ""));
 	} catch {
-		return null;
+		return null; // unparseable, or a malformed %-encoding: suspicious, dropped
 	}
 	if (!["http:", "https:"].includes(url.protocol)) return null;
-	const segments = url.pathname.split("/").map((p) => decodeURIComponent(p).replace(/\.\w{1,8}$/, ""));
 	if (segments.some((p) => KEY_SEGMENT.test(p))) return null;
 	return `${url.protocol}//${url.host}${url.pathname}`;
 };
@@ -289,6 +290,9 @@ export const recordDownload = async (model: any, want: Want, download: unknown, 
 	return { ok: true, matched: doc ? 1 : 0 };
 };
 
-/** The stored candidate a manual pick names, or null. */
-export const findCandidate = (doc: any, candidateId: unknown) =>
-	(doc?.wanted?.lastSearch?.candidates ?? []).find((c: any) => c.id != null && c.id === str(candidateId)) ?? null;
+/** The stored candidate a manual pick names, or null. Throws when two stored candidates share that id (a URL id reduced by safeLink can collide). */
+export const findCandidate = (doc: any, candidateId: unknown) => {
+	const hits = (doc?.wanted?.lastSearch?.candidates ?? []).filter((c: any) => c.id != null && c.id === str(candidateId));
+	if (hits.length > 1) throw new Error("candidateId is ambiguous: more than one stored candidate has it");
+	return hits[0] ?? null;
+};

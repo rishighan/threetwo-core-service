@@ -751,7 +751,12 @@ export default class ImportService extends Service {
 							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
 						}
 						const doc = await Comic.findOne({ ...wantFilter(want), "acquisition.source.wanted": true }).lean();
-						const candidate = findCandidate(doc, ctx.params.candidateId);
+						let candidate;
+						try {
+							candidate = findCandidate(doc, ctx.params.candidateId);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 409, "CANDIDATE_AMBIGUOUS");
+						}
 						if (!candidate) {
 							throw new Errors.MoleculerClientError("No such candidate on this want", 404, "CANDIDATE_NOT_FOUND");
 						}

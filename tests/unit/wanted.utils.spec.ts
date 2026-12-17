@@ -354,6 +354,9 @@ describe("recordSearch", () => {
 });
 
 describe("safeLink", () => {
+	it("drops a link with a malformed %-encoding instead of throwing", () => {
+		expect(safeLink("https://idx.example/a/%E0%A4%A")).toBeNull();
+	});
 	const hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
 	it("magnets keep only xt and dn: trackers, even with an encoded passkey, are dropped", () => {
 		const tr = "https%3A%2F%2Ftracker%2Fannounce%3Fpasskey%3DXYZ";
@@ -458,5 +461,9 @@ describe("findCandidate", () => {
 		expect(findCandidate(doc, "zz")).toBeNull();
 		expect(findCandidate(doc, undefined)).toBeNull();
 		expect(findCandidate(null, "a")).toBeNull();
+	});
+	it("throws, rather than guess, when two stored candidates share the id", () => {
+		const dup = { wanted: { lastSearch: { candidates: [{ id: "u", title: "A" }, { id: "u", title: "B" }] } } };
+		expect(() => findCandidate(dup, "u")).toThrow(/ambiguous/);
 	});
 });
