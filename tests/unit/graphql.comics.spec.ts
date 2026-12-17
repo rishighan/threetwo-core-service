@@ -17,3 +17,30 @@ describe("GraphQL comics (Recently Imported, library)", () => {
 		expect(paginate).toHaveBeenCalledWith(libraryFilter(), expect.anything());
 	});
 });
+
+describe("GraphQL comic(id) of a want", () => {
+	afterEach(() => jest.restoreAllMocks());
+
+	it("resolves stored lowercase provenance sources to the enum names", async () => {
+		const want = {
+			_id: "6b242952db0b6ed52341cc76",
+			canonicalMetadata: {
+				title: { value: "The Joker", provenance: { source: "comicvine" } },
+				format: { value: "issue", provenance: { source: "manual" } },
+			},
+			sourcedMetadata: { comicvine: { name: "The Joker" } },
+		};
+		jest.spyOn(Comic, "findById").mockResolvedValue(want as any);
+		const res = await graphql({
+			schema,
+			source: `{ comic(id: "x") { canonicalMetadata { title { value provenance { source } } format { provenance { source } } } } }`,
+		});
+		expect(res.errors).toBeUndefined();
+		expect(res.data?.comic).toEqual({
+			canonicalMetadata: {
+				title: { value: "The Joker", provenance: { source: "COMICVINE" } },
+				format: { provenance: { source: "MANUAL" } },
+			},
+		});
+	});
+});

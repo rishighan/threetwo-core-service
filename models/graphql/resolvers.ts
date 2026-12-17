@@ -1970,6 +1970,9 @@ export const resolvers = {
 		}),
 	},
 
+	/** The schema's enum names map to the lowercase values stored in provenance (models/comic.model MetadataSource). */
+	MetadataSource,
+
 	/**
 	 * Field resolvers for FileTypeStats type
 	 * @description Resolves ID field for file type statistics
