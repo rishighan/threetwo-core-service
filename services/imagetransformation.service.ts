@@ -10,6 +10,8 @@ import {
 import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import path from "path";
+import { USERDATA_DIRECTORY } from "../constants/directories";
+import { resolveInside } from "../utils/path.utils";
 import {
 	analyze,
 	getColorHistogramData,
@@ -45,6 +47,10 @@ export default class ImageTransformation extends Service {
 							outputPath: string;
 						}>
 					) {
+						if (typeof ctx.params.imageFile === "string") {
+							resolveInside(USERDATA_DIRECTORY, path.resolve(ctx.params.imageFile));
+						}
+						resolveInside(USERDATA_DIRECTORY, path.resolve(ctx.params.outputPath));
 						const resizeResult = await resizeImage(
 							ctx.params.imageFile,
 							ctx.params.outputPath,
@@ -63,8 +69,10 @@ export default class ImageTransformation extends Service {
 						const url = new URL(ctx.params.imageFilePath);
 						const pathName = url.pathname;
 						const decodedImageFileURI = decodeURI(pathName);
-						const finalImagePath = path.resolve(
-							"." + decodedImageFileURI
+						// Same mapping as the gateway's /userdata static route.
+						const finalImagePath = resolveInside(
+							USERDATA_DIRECTORY,
+							decodedImageFileURI.replace(/^\/userdata\//, "")
 						);
 
 						const analyzedData = await analyze(finalImagePath);

@@ -41,6 +41,7 @@ import { sanitize } from "sanitize-filename-ts";
 import { IMPORT_IMAGE_FILE_FORMATS } from "../constants/allowedFileFormats";
 import { USERDATA_DIRECTORY } from "../constants/directories";
 import { toUserdataWebPath } from "./staticPaths.utils";
+import { resolveInside } from "./path.utils";
 import {
 	checkFileExists,
 	getFileConstituents,
@@ -630,6 +631,7 @@ export const uncompressZipArchive = async (filePath: string, options: any) => {
 		mode: 0o2775,
 	};
 	const { fileNameWithoutExtension } = getFileConstituents(filePath);
+	resolveInside(`${USERDATA_DIRECTORY}/expanded`, String(options.purpose));
 	const targetDirectory = `${USERDATA_DIRECTORY}/expanded/${options.purpose}/${sanitize(fileNameWithoutExtension)}`;
 	await createDirectory(directoryOptions, targetDirectory);
 	await p7zip.extract(filePath, targetDirectory, [], "", false);
@@ -644,6 +646,7 @@ export const uncompressRarArchive = async (filePath: string, options: any) => {
 	};
 	const { fileNameWithoutExtension, extension } =
 		getFileConstituents(filePath);
+	resolveInside(`${USERDATA_DIRECTORY}/expanded`, String(options.purpose));
 	const targetDirectory = `${USERDATA_DIRECTORY}/expanded/${options.purpose}/${sanitize(fileNameWithoutExtension)}`;
 	await createDirectory(directoryOptions, targetDirectory);
 

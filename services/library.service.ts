@@ -58,6 +58,7 @@ import klaw from "klaw";
 import path from "path";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
 import { safePaginationOptions, safePredicate } from "../utils/query.utils";
+import { resolveInside } from "../utils/path.utils";
 import AirDCPPSocket from "../shared/airdcpp.socket";
 import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { importComicViaGraphQL } from "../utils/import.graphql.utils";
@@ -110,6 +111,8 @@ export default class ImportService extends Service {
 						}>
 					) {
 						console.log(ctx.params);
+						// Only expanded archives etc. under userdata may be listed.
+						resolveInside(USERDATA_DIRECTORY, path.resolve(ctx.params.basePathToWalk));
 						return await walkFolder(ctx.params.basePathToWalk, [
 							".cbz",
 							".cbr",
@@ -144,6 +147,7 @@ export default class ImportService extends Service {
 							options: any;
 						}>
 					) => {
+						resolveInside(COMICS_DIRECTORY, path.resolve(ctx.params.filePath));
 						this.broker.call("jobqueue.enqueue", {
 							filePath: ctx.params.filePath,
 							comicObjectId: ctx.params.comicObjectId,
@@ -175,6 +179,7 @@ export default class ImportService extends Service {
 							referenceComicObject[0].acquisition.source.name;
 						const { sourcedMetadata } = referenceComicObject[0];
 
+						resolveInside(COMICS_DIRECTORY, ctx.params.bundle.data.name);
 						const filePath = `${COMICS_DIRECTORY}/${ctx.params.bundle.data.name}`;
 						let comicExists = await Comic.exists({
 							"rawFileDetails.name": `${path.basename(
@@ -337,7 +342,7 @@ export default class ImportService extends Service {
 					) {
 						try {
 							const { directoryPath } = ctx.params;
-							const resolvedPath = path.resolve(directoryPath || COMICS_DIRECTORY);
+							const resolvedPath = resolveInside(COMICS_DIRECTORY, path.resolve(directoryPath || COMICS_DIRECTORY));
 							console.log(`[Import Statistics] Analyzing directory: ${resolvedPath}`);
 
 							// Collect all comic files from the directory
@@ -425,7 +430,7 @@ export default class ImportService extends Service {
 					) {
 						try {
 							const { sessionId, directoryPath } = ctx.params;
-							const resolvedPath = path.resolve(directoryPath || COMICS_DIRECTORY);
+							const resolvedPath = resolveInside(COMICS_DIRECTORY, path.resolve(directoryPath || COMICS_DIRECTORY));
 							console.log(`[Incremental Import] Starting for directory: ${resolvedPath}`);
 
 							// Start import session
@@ -942,8 +947,9 @@ export default class ImportService extends Service {
 					rest: "POST /reconcileLibrary",
 					timeout: 120000,
 					async handler(ctx: Context<{ directoryPath?: string }>) {
-						const resolvedPath = path.resolve(
-							ctx.params.directoryPath || COMICS_DIRECTORY
+						const resolvedPath = resolveInside(
+							COMICS_DIRECTORY,
+							path.resolve(ctx.params.directoryPath || COMICS_DIRECTORY)
 						);
 
 						// 1. Collect all comic file paths currently on disk
