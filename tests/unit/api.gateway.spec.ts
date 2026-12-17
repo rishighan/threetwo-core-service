@@ -20,6 +20,7 @@ describe("API gateway whitelist", () => {
 		"settings.get",
 		"settings.getSettings",
 		"library.setWantedSearch",
+		"library.setWantedDownload",
 	])("does not expose %s", (action) => {
 		expect(API_WHITELIST).not.toContain(action);
 	});
@@ -31,6 +32,7 @@ describe("API gateway whitelist", () => {
 				"library.rawImportToDB",
 				"library.markWanted",
 				"library.unmarkWanted",
+				"library.pickWantedCandidate",
 				"search.issue",
 				"settings.patch",
 				"imagetransformation.analyze",

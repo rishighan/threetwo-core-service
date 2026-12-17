@@ -25,6 +25,7 @@ export const API_WHITELIST = [
   "library.rawImportToDB",
   "library.markWanted",
   "library.unmarkWanted",
+  "library.pickWantedCandidate",
   "search.issue",
   "settings.registry",
   "settings.values",

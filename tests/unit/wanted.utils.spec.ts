@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { isOwned, placeUnwant, placeWant, recordSearch, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -296,27 +296,96 @@ describe("placeUnwant", () => {
 });
 
 describe("recordSearch", () => {
-	const model = () => ({ updateOne: jest.fn(async () => ({ matchedCount: 1 })) });
+	const model = (doc: any = { _id: "x", wanted: {} }) => ({ findOneAndUpdate: jest.fn(async () => doc) });
 	const w = validateWant(req());
 	const at = new Date("2026-12-16T00:00:00Z");
 
 	it.each(["found", "none", "error"])("writes wanted.lastSearch %s on the still-wanted record", async (outcome) => {
 		const m = model();
-		expect(await recordSearch(m, w, outcome, at)).toEqual({ ok: true, matched: 1 });
-		expect(m.updateOne).toHaveBeenCalledWith(
+		expect(await recordSearch(m, w, outcome, [], at)).toEqual({ ok: true, matched: 1, download: null });
+		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
 			{ ...wantFilter(w), "acquisition.source.wanted": true },
-			{ $set: { "wanted.lastSearch": { at, outcome } } }
+			{ $set: { "wanted.lastSearch": { at, outcome, candidates: [] } } },
+			{ projection: { "wanted.download": 1 }, lean: true }
 		);
+	});
+
+	it("stores the candidates and returns the download already recorded", async () => {
+		const download = { kind: "torrent", id: "abc", at };
+		const m = model({ wanted: { download } });
+		const c = { source: "prowlarr", title: "Saga 007 (2020).cbz", score: 90, id: "abc" };
+		expect(await recordSearch(m, w, "found", [c], at)).toEqual({ ok: true, matched: 1, download });
+		expect((m.findOneAndUpdate.mock.calls[0] as any)[1].$set["wanted.lastSearch"].candidates).toEqual([c]);
 	});
 
 	it("rejects an unknown outcome without writing", async () => {
 		const m = model();
-		await expect(recordSearch(m, w, "maybe", at)).rejects.toThrow(/outcome must be one of/);
-		expect(m.updateOne).not.toHaveBeenCalled();
+		await expect(recordSearch(m, w, "maybe", [], at)).rejects.toThrow(/outcome must be one of/);
+		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
 	});
 
 	it("reports 0 matched when the want is gone", async () => {
-		const m = { updateOne: jest.fn(async () => ({ matchedCount: 0 })) };
-		expect(await recordSearch(m, w, "none", at)).toEqual({ ok: true, matched: 0 });
+		expect(await recordSearch(model(null), w, "none", [], at)).toEqual({ ok: true, matched: 0, download: null });
+	});
+});
+
+describe("validateCandidates", () => {
+	const c = (o: any = {}) => ({ source: "dc++", title: "Saga 007 (2020).cbz", ...o });
+
+	it("keeps at most 10, whitelisted fields only", () => {
+		const out = validateCandidates(Array.from({ length: 12 }, (_, i) => c({ id: i, size: 5, score: 80, evil: "$x" })));
+		expect(out).toHaveLength(10);
+		expect(out[0]).toEqual({ source: "dc++", title: "Saga 007 (2020).cbz", size: 5, score: 80, id: "0" });
+		expect(out[0]).not.toHaveProperty("evil");
+	});
+
+	it("drops a link that carries a key, keeps a clean one", () => {
+		const [keyed, upper, clean] = validateCandidates([
+			c({ source: "prowlarr", link: "http://prowlarr:9696/1/download?apikey=SECRET&link=x" }),
+			c({ source: "prowlarr", link: "http://idx/dl?file=1&PassKey=SECRET" }),
+			c({ source: "prowlarr", link: "http://prowlarr:9696/1/download?link=x" }),
+		]);
+		expect(keyed.link).toBeUndefined();
+		expect(upper.link).toBeUndefined();
+		expect(clean.link).toBe("http://prowlarr:9696/1/download?link=x");
+	});
+
+	it("rejects a non-array or a candidate without source and title", () => {
+		expect(() => validateCandidates("x")).toThrow(/array/);
+		expect(() => validateCandidates([{ source: "usenet", title: "x" }])).toThrow(/source/);
+		expect(() => validateCandidates([{ source: "dc++" }])).toThrow(/title/);
+		expect(validateCandidates(undefined)).toEqual([]);
+	});
+});
+
+describe("recordDownload", () => {
+	const w = validateWant(req());
+	const at = new Date("2026-12-16T00:00:00Z");
+
+	it.each([["dc++", 77, "77"], ["torrent", "c12f", "c12f"]])("sets wanted.download for %s", async (kind, id, stored) => {
+		const m = { updateOne: jest.fn(async () => ({ matchedCount: 1 })) };
+		expect(await recordDownload(m, w, { kind, id }, at)).toEqual({ ok: true, matched: 1 });
+		expect(m.updateOne).toHaveBeenCalledWith(
+			{ ...wantFilter(w), "acquisition.source.wanted": true },
+			{ $set: { "wanted.download": { kind, id: stored, at } } }
+		);
+	});
+
+	it.each([{ kind: "usenet", id: "1" }, { kind: "torrent", id: "" }, { kind: "dc++" }, undefined])("rejects %p without writing", async (d) => {
+		const m = { updateOne: jest.fn() };
+		await expect(recordDownload(m, w, d, at)).rejects.toThrow(/download/);
+		expect(m.updateOne).not.toHaveBeenCalled();
+		expect(() => validateDownload(d)).toThrow();
+	});
+});
+
+describe("findCandidate", () => {
+	const doc = { wanted: { lastSearch: { candidates: [{ id: "a", title: "A" }, { title: "no id" }, { id: "7", title: "B" }] } } };
+	it("finds by id (numbers compared as strings), else null", () => {
+		expect(findCandidate(doc, "a")).toEqual({ id: "a", title: "A" });
+		expect(findCandidate(doc, 7)).toEqual({ id: "7", title: "B" });
+		expect(findCandidate(doc, "zz")).toBeNull();
+		expect(findCandidate(doc, undefined)).toBeNull();
+		expect(findCandidate(null, "a")).toBeNull();
 	});
 });

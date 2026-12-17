@@ -246,7 +246,8 @@ export default class SocketService extends Service {
 									"downloadCompleted",
 									bundleDBImportResult
 								);
-								return bundleDBImportResult;
+								// The bundle id links the download to a want (library.setWantedDownload).
+								return { bundleId: downloadResult.bundle_info.id, comic: bundleDBImportResult };
 							} else {
 								throw new Error(
 									"Failed to download or missing download result information"

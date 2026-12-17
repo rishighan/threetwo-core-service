@@ -535,6 +535,31 @@ const wantedSchema = mongoose.Schema(
 				_id: false,
 				at: Date,
 				outcome: { type: String, enum: ["found", "none", "error"] },
+				// Best-ranked results (at most 10) for a manual pick. Links never carry an API key.
+				candidates: [
+					{
+						_id: false,
+						source: String,
+						title: String,
+						size: Number,
+						seeders: Number,
+						score: Number,
+						id: String,
+						link: String,
+						searchInstanceId: String,
+						tth: String,
+					},
+				],
+			},
+			default: null,
+		},
+		// The download started for this want: a DC++ bundle id or a torrent infoHash. Import-back matches on it.
+		download: {
+			type: {
+				_id: false,
+				kind: { type: String, enum: ["dc++", "torrent"] },
+				id: String,
+				at: Date,
 			},
 			default: null,
 		},

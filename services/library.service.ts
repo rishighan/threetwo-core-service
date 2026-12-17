@@ -44,7 +44,7 @@ import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import UserPreferences from "../models/userpreferences.model";
 import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
-import { placeUnwant, placeWant, recordSearch, validateOutcome, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
+import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateOutcome, validateWant, wantFilter, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
@@ -674,7 +674,8 @@ export default class ImportService extends Service {
 				},
 				/**
 				 * Records the last acquisition search on a want: { ...markWanted input,
-				 * outcome: "found"|"none"|"error" } sets wanted.lastSearch { at, outcome }.
+				 * outcome: "found"|"none"|"error", candidates? } sets wanted.lastSearch
+				 * { at, outcome, candidates } and returns { ok, matched, download }.
 				 * Called by the acquisition service over the broker: never on the gateway.
 				 */
 				setWantedSearch: {
@@ -685,10 +686,53 @@ export default class ImportService extends Service {
 						try {
 							want = validateWant(ctx.params);
 							validateOutcome(ctx.params.outcome);
+							validateCandidates(ctx.params.candidates);
 						} catch (err) {
 							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
 						}
-						return recordSearch(Comic, want, ctx.params.outcome);
+						return recordSearch(Comic, want, ctx.params.outcome, ctx.params.candidates);
+					},
+				},
+				/**
+				 * Links a started download to its want: { ...markWanted input, download:
+				 * { kind: "dc++"|"torrent", id } } sets wanted.download { kind, id, at }.
+				 * Called by the acquisition service over the broker: never on the gateway.
+				 */
+				setWantedDownload: {
+					visibility: "public",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let want;
+						try {
+							want = validateWant(ctx.params);
+							validateDownload(ctx.params.download);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						return recordDownload(Comic, want, ctx.params.download);
+					},
+				},
+				/**
+				 * Manual pick from the Wanted page: { ...markWanted input, candidateId } starts the
+				 * download of that stored candidate (wanted.lastSearch.candidates) through the
+				 * acquisition service, which also records wanted.download.
+				 */
+				pickWantedCandidate: {
+					rest: "POST /pickWantedCandidate",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let want;
+						try {
+							want = validateWant(ctx.params);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						const doc = await Comic.findOne({ ...wantFilter(want), "acquisition.source.wanted": true }).lean();
+						const candidate = findCandidate(doc, ctx.params.candidateId);
+						if (!candidate) {
+							throw new Errors.MoleculerClientError("No such candidate on this want", 404, "CANDIDATE_NOT_FOUND");
+						}
+						return ctx.call("comicProcessor.downloadCandidate", { want: doc, candidate });
 					},
 				},
 				/**

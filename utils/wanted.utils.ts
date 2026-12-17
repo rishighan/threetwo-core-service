@@ -170,15 +170,69 @@ export const validateOutcome = (outcome: unknown) => {
 	}
 };
 
+export const MAX_CANDIDATES = 10;
+/** A query parameter that carries a credential: such a link is never stored. */
+const SECRET_PARAM = /[?&](apikey|api_key|passkey|token)=/i;
+const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** Whitelist the manual-pick list: at most 10, known fields only, a link with a key is dropped. */
+export const validateCandidates = (list: unknown = []) => {
+	if (!Array.isArray(list)) throw new Error("candidates must be an array");
+	return list.slice(0, MAX_CANDIDATES).map((c: any) => {
+		if (!["dc++", "prowlarr"].includes(c?.source) || typeof c.title !== "string") {
+			throw new Error("a candidate needs a source (dc++|prowlarr) and a title");
+		}
+		const link = str(c.link);
+		return {
+			source: c.source as string,
+			title: c.title as string,
+			size: num(c.size),
+			seeders: num(c.seeders),
+			score: num(c.score),
+			id: str(c.id),
+			link: link && !SECRET_PARAM.test(link) ? link : undefined,
+			searchInstanceId: str(c.searchInstanceId),
+			tth: str(c.tth),
+		};
+	});
+};
+
 /**
- * Record the result of the last acquisition search on a wanted record (wanted.lastSearch).
- * Only a record that is still wanted is touched. Throws on an unknown outcome.
+ * Record the result of the last acquisition search on a wanted record (wanted.lastSearch),
+ * replacing the previous one. Only a record that is still wanted is touched. Returns the
+ * want's current download (null if none) so the caller never starts a second one.
  */
-export const recordSearch = async (model: any, want: Want, outcome: string, at = new Date()) => {
+export const recordSearch = async (model: any, want: Want, outcome: string, candidates: unknown = [], at = new Date()) => {
 	validateOutcome(outcome);
+	const doc = await model.findOneAndUpdate(
+		{ ...wantFilter(want), "acquisition.source.wanted": true },
+		{ $set: { "wanted.lastSearch": { at, outcome, candidates: validateCandidates(candidates) } } },
+		{ projection: { "wanted.download": 1 }, lean: true }
+	);
+	return { ok: true, matched: doc ? 1 : 0, download: doc?.wanted?.download ?? null };
+};
+
+export const DOWNLOAD_KINDS = ["dc++", "torrent"] as const;
+
+/** Throws unless the download is { kind: "dc++"|"torrent", id } with a non-empty id. */
+export const validateDownload = (input: any) => {
+	const { kind, id } = input ?? {};
+	if (!DOWNLOAD_KINDS.includes(kind)) throw new Error("download.kind must be one of " + DOWNLOAD_KINDS.join("|"));
+	if (str(id) === undefined) throw new Error("download.id is required");
+	return { kind: kind as string, id: String(id) };
+};
+
+/** Link a started download to its want (wanted.download), so the import can find the want by bundle id or infoHash. */
+export const recordDownload = async (model: any, want: Want, download: unknown, at = new Date()) => {
+	const d = validateDownload(download);
 	const res = await model.updateOne(
 		{ ...wantFilter(want), "acquisition.source.wanted": true },
-		{ $set: { "wanted.lastSearch": { at, outcome } } }
+		{ $set: { "wanted.download": { ...d, at } } }
 	);
 	return { ok: true, matched: res?.matchedCount ?? 0 };
 };
+
+/** The stored candidate a manual pick names, or null. */
+export const findCandidate = (doc: any, candidateId: unknown) =>
+	(doc?.wanted?.lastSearch?.candidates ?? []).find((c: any) => c.id != null && c.id === str(candidateId)) ?? null;
