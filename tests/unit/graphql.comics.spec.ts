@@ -43,4 +43,11 @@ describe("GraphQL comic(id) of a want", () => {
 			},
 		});
 	});
+
+	it("exposes the want", async () => {
+		const wanted = { source: "comicvine", volume: { id: 1, name: "Batman" }, issue: null };
+		jest.spyOn(Comic, "findById").mockResolvedValue({ _id: "x", wanted } as any);
+		const res = await graphql({ schema, source: `{ comic(id: "x") { wanted } }` });
+		expect(res.data?.comic).toEqual({ wanted });
+	});
 });

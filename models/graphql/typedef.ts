@@ -304,6 +304,9 @@ export const typeDefs = gql`
 		
 		# Import status
 		importStatus: ImportStatus
+
+		# The want (source, volume, issue, lastSearch, download); null unless the comic is wanted
+		wanted: JSON
 		
 		# Timestamps
 		createdAt: String
