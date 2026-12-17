@@ -10,6 +10,7 @@ import {
 	listDownloadWants,
 	NO_COMIC_FILE,
 } from "../../utils/importback.utils";
+import { REINDEX } from "../../utils/wanted.utils";
 
 const ROOT = path.resolve("/comics");
 const extracted = {
@@ -157,7 +158,7 @@ describe("importIntoWant", () => {
 		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
 			{ _id: "w1", "acquisition.source.wanted": true },
 			fulfilWantUpdate(wantDoc(), fields),
-			{ new: true }
+			REINDEX
 		);
 		expect(m.doc.acquisition.source.wanted).toBe(false);
 		expect(m.doc.rawFileDetails.filePath).toBe(extracted.filePath);
@@ -169,6 +170,16 @@ describe("importIntoWant", () => {
 		expect(await run(m, download, "Saga 012 (2013).cbz", extract)).toEqual({ ok: true, state: "none" });
 		expect(extract).toHaveBeenCalledTimes(1);
 		expect(m.doc).toEqual(before);
+	});
+
+	it("every write (waiting, error, import) returns the updated doc so the index sees it", async () => {
+		const m = fakeModel(wantDoc());
+		const notLanded = async () => ({ ok: false as const, reason: "missing" as const });
+		await run(m, download, "Saga 012 (2013).cbz", jest.fn(), { deps: { verify: notLanded } });
+		await run(m, download, null, jest.fn());
+		await run(m, download, "Saga 012 (2013).cbz", async () => fields);
+		expect(m.findOneAndUpdate).toHaveBeenCalledTimes(3);
+		for (const call of m.findOneAndUpdate.mock.calls as any[]) expect(call[2]).toBe(REINDEX);
 	});
 
 	it("finds a DC++ want by its bundle id as a string", async () => {

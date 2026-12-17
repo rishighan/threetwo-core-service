@@ -680,7 +680,7 @@ export default class ImportService extends Service {
 				/**
 				 * Takes a want back (same input as markWanted). Returns { ok, state:
 				 * "absent"|"cleared"|"removed" }: an imported or downloaded record only loses
-				 * its want, a pure placeholder is deleted. Elasticsearch is not touched.
+				 * its want, a pure placeholder is deleted; both reach Elasticsearch.
 				 */
 				unmarkWanted: {
 					rest: "POST /unmarkWanted",

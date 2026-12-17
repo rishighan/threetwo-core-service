@@ -126,6 +126,13 @@ export const ownedFilter = (w: Want) =>
 /** A want is owned once a file has been imported into its record. */
 export const isOwned = (doc: any): boolean => !!doc?.rawFileDetails?.filePath;
 
+/**
+ * Options for every want update. The mongoosastic hook on findOneAndUpdate indexes the document
+ * the query returns, so it must be the full updated record: `new`, never lean or projected.
+ * (updateOne/deleteOne fire no hook: the Wanted page reads Elasticsearch and would not see them.)
+ */
+export const REINDEX = { new: true } as const;
+
 /** Create the want unless its record exists. Never modifies an existing record. */
 export const placeWant = async (model: any, want: Want, canonical: any) => {
 	const filters = [wantFilter(want), ownedFilter(want)].filter(Boolean);
@@ -151,13 +158,15 @@ export const placeUnwant = async (model: any, want: Want) => {
 	const existing = await model.findOne(wantFilter(want)).lean();
 	if (!existing) return { ok: true, state: "absent" };
 	if (isOwned(existing) || hasDownloads(existing)) {
-		await model.updateOne(
+		await model.findOneAndUpdate(
 			{ _id: existing._id },
-			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } }
+			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } },
+			REINDEX
 		);
 		return { ok: true, state: "cleared" };
 	}
-	await model.deleteOne({ _id: existing._id });
+	// findOneAndRemove, not findOneAndDelete: on mongoose 6 only it fires the hook that removes from the index.
+	await model.findOneAndRemove({ _id: existing._id });
 	return { ok: true, state: "removed" };
 };
 
@@ -208,7 +217,7 @@ export const recordSearch = async (model: any, want: Want, outcome: string, cand
 	const doc = await model.findOneAndUpdate(
 		{ ...wantFilter(want), "acquisition.source.wanted": true },
 		{ $set: { "wanted.lastSearch": { at, outcome, candidates: validateCandidates(candidates) } } },
-		{ projection: { "wanted.download": 1 }, lean: true }
+		REINDEX
 	);
 	return { ok: true, matched: doc ? 1 : 0, download: doc?.wanted?.download ?? null };
 };
@@ -229,11 +238,12 @@ export const validateDownload = (input: any) => {
 /** Link a started download to its want (wanted.download), so the import can find the want by bundle id or infoHash. */
 export const recordDownload = async (model: any, want: Want, download: unknown, at = new Date()) => {
 	const d = validateDownload(download);
-	const res = await model.updateOne(
+	const doc = await model.findOneAndUpdate(
 		{ ...wantFilter(want), "acquisition.source.wanted": true },
-		{ $set: { "wanted.download": { ...d, at } } }
+		{ $set: { "wanted.download": { ...d, at } } },
+		REINDEX
 	);
-	return { ok: true, matched: res?.matchedCount ?? 0 };
+	return { ok: true, matched: doc ? 1 : 0 };
 };
 
 /** The stored candidate a manual pick names, or null. */

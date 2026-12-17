@@ -1,5 +1,5 @@
 import { resolveInside } from "./path.utils";
-import { DOWNLOAD_KINDS, validateDownload } from "./wanted.utils";
+import { DOWNLOAD_KINDS, REINDEX, validateDownload } from "./wanted.utils";
 import { clientComplete, isFinished, Landing } from "./download.utils";
 
 /** Mongo filter for the still-wanted record a finished download (DC++ bundle id or torrent infoHash) belongs to. */
@@ -91,14 +91,14 @@ export const importIntoWant = async (model: any, d: FinishedDownload, deps: Impo
 		if (verdict === "waiting") {
 			const since = want.wanted?.download?.completedAt;
 			if (since && now.getTime() - new Date(since).getTime() > deps.waitMs) throw new Error(FILE_NOT_FOUND);
-			if (!since) await model.findOneAndUpdate(stillWanted, { $set: { "wanted.download.completedAt": now } });
+			if (!since) await model.findOneAndUpdate(stillWanted, { $set: { "wanted.download.completedAt": now } }, REINDEX);
 			return { ok: true, state: "waiting", reason: landing.reason };
 		}
 		const fields = await deps.extract(full);
-		const doc = await model.findOneAndUpdate(stillWanted, fulfilWantUpdate(want, fields), { new: true });
+		const doc = await model.findOneAndUpdate(stillWanted, fulfilWantUpdate(want, fields), REINDEX);
 		return { ok: true, state: doc ? "imported" : "none", comic: doc };
 	} catch (err) {
-		await model.findOneAndUpdate(stillWanted, { $set: { "wanted.download.error": importError(err) } });
+		await model.findOneAndUpdate(stillWanted, { $set: { "wanted.download.error": importError(err) } }, REINDEX);
 		return { ok: false, state: "error", reason: importError(err) };
 	}
 };

@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { REINDEX, findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -246,8 +246,9 @@ describe("placeWant owned lookup", () => {
 describe("placeUnwant", () => {
 	const model = (doc: any) => ({
 		findOne: jest.fn(() => ({ lean: async () => doc })),
-		updateOne: jest.fn(),
-		deleteOne: jest.fn(),
+		// Only the hook-firing methods exist: updateOne/deleteOne would never reach Elasticsearch.
+		findOneAndUpdate: jest.fn(),
+		findOneAndRemove: jest.fn(),
 	});
 	const w = validateWant(req());
 
@@ -255,18 +256,19 @@ describe("placeUnwant", () => {
 		const m = model(null);
 		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "absent" });
 		expect(m.findOne).toHaveBeenCalledWith(wantFilter(w));
-		expect(m.updateOne).not.toHaveBeenCalled();
-		expect(m.deleteOne).not.toHaveBeenCalled();
+		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+		expect(m.findOneAndRemove).not.toHaveBeenCalled();
 	});
 
 	it("cleared: an imported file keeps the record, only the want is unset", async () => {
 		const m = model({ _id: "a", rawFileDetails: { filePath: "/c/a.cbz" } });
 		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "cleared" });
-		expect(m.updateOne).toHaveBeenCalledWith(
+		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
 			{ _id: "a" },
-			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } }
+			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } },
+			REINDEX
 		);
-		expect(m.deleteOne).not.toHaveBeenCalled();
+		expect(m.findOneAndRemove).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -275,14 +277,14 @@ describe("placeUnwant", () => {
 	])("cleared: %s download records keep the record", async (_n, acquisition) => {
 		const m = model({ _id: "b", acquisition });
 		expect(await placeUnwant(m, w)).toMatchObject({ state: "cleared" });
-		expect(m.deleteOne).not.toHaveBeenCalled();
+		expect(m.findOneAndRemove).not.toHaveBeenCalled();
 	});
 
 	it("removed: a pure placeholder is deleted", async () => {
 		const m = model({ _id: "c", acquisition: { directconnect: { downloads: [] }, torrent: [] } });
 		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "removed" });
-		expect(m.deleteOne).toHaveBeenCalledWith({ _id: "c" });
-		expect(m.updateOne).not.toHaveBeenCalled();
+		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "c" });
+		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
 	});
 
 	it("a series want is matched by its own filter only (issue wants are never queried)", async () => {
@@ -291,7 +293,7 @@ describe("placeUnwant", () => {
 		await placeUnwant(m, series);
 		expect(m.findOne).toHaveBeenCalledTimes(1);
 		expect(m.findOne).toHaveBeenCalledWith(expect.objectContaining({ "wanted.issue.id": null }));
-		expect(m.deleteOne).toHaveBeenCalledWith({ _id: "s" });
+		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "s" });
 	});
 });
 
@@ -306,7 +308,7 @@ describe("recordSearch", () => {
 		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
 			{ ...wantFilter(w), "acquisition.source.wanted": true },
 			{ $set: { "wanted.lastSearch": { at, outcome, candidates: [] } } },
-			{ projection: { "wanted.download": 1 }, lean: true }
+			REINDEX
 		);
 	});
 
@@ -363,18 +365,23 @@ describe("recordDownload", () => {
 	const at = new Date("2026-12-16T00:00:00Z");
 
 	it.each([["dc++", 77, "77"], ["dc++", "AbC", "AbC"], ["torrent", "c12f", "c12f"], ["torrent", "C12F", "c12f"]])("sets wanted.download for %s %p", async (kind, id, stored) => {
-		const m = { updateOne: jest.fn(async () => ({ matchedCount: 1 })) };
+		const m = { findOneAndUpdate: jest.fn(async () => ({ _id: "x" })) };
 		expect(await recordDownload(m, w, { kind, id }, at)).toEqual({ ok: true, matched: 1 });
-		expect(m.updateOne).toHaveBeenCalledWith(
+		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
 			{ ...wantFilter(w), "acquisition.source.wanted": true },
-			{ $set: { "wanted.download": { kind, id: stored, at } } }
+			{ $set: { "wanted.download": { kind, id: stored, at } } },
+			REINDEX
 		);
 	});
 
+	it("reports 0 matched when the want is gone", async () => {
+		expect(await recordDownload({ findOneAndUpdate: jest.fn(async () => null) }, w, { kind: "dc++", id: "1" }, at)).toEqual({ ok: true, matched: 0 });
+	});
+
 	it.each([{ kind: "usenet", id: "1" }, { kind: "torrent", id: "" }, { kind: "dc++" }, undefined])("rejects %p without writing", async (d) => {
-		const m = { updateOne: jest.fn() };
+		const m = { findOneAndUpdate: jest.fn() };
 		await expect(recordDownload(m, w, d, at)).rejects.toThrow(/download/);
-		expect(m.updateOne).not.toHaveBeenCalled();
+		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
 		expect(() => validateDownload(d)).toThrow();
 	});
 });
