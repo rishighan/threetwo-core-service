@@ -70,6 +70,7 @@ describe("real registry", () => {
 			...["protocol", "hostname", "port", "apiKey", "indexerIds"].map(
 				(k) => `acquisition.prowlarr.${k}`
 			),
+			...["enabled", "minScore"].map((k) => `acquisition.autodownload.${k}`),
 			...["protocol", "hostname", "port", "username", "password", "hubs", "userSettings"].map(
 				(k) => `acquisition.airdcpp.${k}`
 			),
