@@ -562,6 +562,8 @@ const wantedSchema = mongoose.Schema(
 				at: Date,
 				// Set when importing the finished download failed; never a path or a credential.
 				error: String,
+				// First time the client said complete but the file had not landed (bounds the wait).
+				completedAt: Date,
 			},
 			default: null,
 		},

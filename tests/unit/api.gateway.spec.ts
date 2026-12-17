@@ -21,6 +21,7 @@ describe("API gateway whitelist", () => {
 		"settings.getSettings",
 		"library.setWantedSearch",
 		"library.setWantedDownload",
+		"library.listDownloadWants",
 	])("does not expose %s", (action) => {
 		expect(API_WHITELIST).not.toContain(action);
 	});

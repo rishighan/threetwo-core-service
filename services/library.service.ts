@@ -48,7 +48,8 @@ import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, va
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { refineQuery } from "filename-parser";
-import { fileImportFields, importIntoWant } from "../utils/importback.utils";
+import { FinishedDownload, fileImportFields, importIntoWant, listDownloadWants } from "../utils/importback.utils";
+import { envMs, verifyLanding } from "../utils/download.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
 import {
 	IExtractComicBookCoverErrorResponse,
@@ -58,6 +59,7 @@ import {
 const ObjectId = require("mongoose").Types.ObjectId;
 import { pubClient } from "../config/redis.config";
 import fsExtra from "fs-extra";
+import fs from "fs";
 const through2 = require("through2");
 import klaw from "klaw";
 import path from "path";
@@ -163,25 +165,48 @@ export default class ImportService extends Service {
 					},
 				},
 				/**
-				 * A download finished: { download: { kind: "dc++"|"torrent", id }, file } imports
-				 * `file` (inside the comics directory) into the want whose wanted.download matches,
-				 * and clears the want. Broker-only. See utils/importback.utils importIntoWant.
+				 * A download finished: { download: { kind: "dc++"|"torrent", id }, file, size?, signals }
+				 * imports `file` (inside the comics directory) into the want whose wanted.download
+				 * matches and clears the want, only when every client signal is true AND the file has
+				 * landed (verifyLanding). `file: null`: the download holds no comic archive. A file that
+				 * has not landed yet answers "waiting" (call again later). Broker-only. See importIntoWant.
 				 */
 				importDownloadedComic: {
 					visibility: "public",
 					params: {},
-					async handler(ctx: Context<{ download: unknown; file: string }>) {
+					async handler(ctx: Context<FinishedDownload>) {
+						const { download, file, size, signals } = ctx.params;
 						try {
-							validateDownload(ctx.params.download);
-							if (typeof ctx.params.file !== "string" || !ctx.params.file) throw new Error("file is required");
+							validateDownload(download);
+							if (file !== null && (typeof file !== "string" || !file)) throw new Error("file must be a path or null");
+							if (typeof signals !== "object" || !signals) throw new Error("signals are required");
 						} catch (err) {
 							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_DOWNLOAD");
 						}
-						return importIntoWant(Comic, ctx.params.download, ctx.params.file, COMICS_DIRECTORY, async (filePath) => {
-							const result = await extractFromArchive(filePath);
-							return fileImportFields(result, refineQuery(result.name).inferredIssueDetails);
+						const res: any = await importIntoWant(Comic, { download, file, size, signals }, {
+							root: COMICS_DIRECTORY,
+							waitMs: envMs("DOWNLOAD_LANDING_TIMEOUT_MS", 30 * 60_000),
+							verify: (p, expectedSize) =>
+								verifyLanding(p, { expectedSize, stableMs: envMs("DOWNLOAD_STABLE_MS", 2000) }, {
+									stat: (f) => fs.promises.stat(f),
+									sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+								}),
+							extract: async (filePath) => {
+								const result = await extractFromArchive(filePath);
+								return fileImportFields(result, refineQuery(result.name).inferredIssueDetails);
+							},
 						});
+						// Ids and states only: never a path or a credential.
+						const v = validateDownload(download);
+						const sig = Object.entries(signals).map(([k, ok]) => `${k}=${ok}`).join(",");
+						this.logger.info(`import ${v.kind} ${v.id}: signals ${sig}; ${res.state}${res.reason ? ` (${res.reason})` : ""}`);
+						return { ok: res.ok, state: res.state, reason: res.reason };
 					},
+				},
+				/** Wants waiting on a download of `kind`, [{ id, _id }], for the completion pollers. Broker-only. */
+				listDownloadWants: {
+					visibility: "public",
+					handler: (ctx: Context<{ kind: string }>) => listDownloadWants(Comic, ctx.params.kind),
 				},
 				/**
 				 * Kicks off a full library import session. Walks the comics

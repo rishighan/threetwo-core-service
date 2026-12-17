@@ -11,6 +11,8 @@ const { v4: uuidv4 } = require("uuid");
 import AirDCPPSocket from "../shared/airdcpp.socket";
 import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { forwardSearchEvents } from "../utils/airdcpp.search.utils";
+import { bundleCompleted, bundleDone, comicFileIn, envMs, mapDownloadPath, parsePathMap } from "../utils/download.utils";
+import { COMICS_DIRECTORY } from "../constants/directories";
 import type { Socket as IOSocket } from "socket.io";
 import { namespace } from "../moleculer.config";
 
@@ -120,16 +122,6 @@ export default class SocketService extends Service {
 						{}
 					);
 				},
-				importSingleIssue: async (ctx: Context<{}>) => {
-					console.info("AirDC++ finished a download -> ");
-					console.log(ctx.params);
-					// await this.broker.call(
-					// 	"library.importDownloadedComic",
-					// 	{ bundle: data },
-					// 	{}
-					// );
-				},
-
 				search: {
 					params: {
 						query: "object",
@@ -421,6 +413,87 @@ export default class SocketService extends Service {
 				},
 			},
 			methods: {
+				/**
+				 * One persistent AirDC++ socket that imports every finished bundle into its want
+				 * (library.importDownloadedComic matches it by wanted.download). The socket
+				 * reconnects by itself; while AirDC++ is unconfigured or refuses the login, retry in 60 s.
+				 */
+				watchBundles: async function () {
+					try {
+						const h = await resolveAirDCPPHost(this.broker);
+						if (this.stopping) return;
+						const s = new AirDCPPSocket({
+							protocol: h.protocol,
+							hostname: `${h.hostname}:${h.port}`,
+							username: h.username,
+							password: h.password,
+						});
+						this.bundleSocket = s;
+						s.onConnected(() => {
+							s.addListener("queue", "queue_bundle_status", (b: any) => this.onBundleStatus(b)).catch(() =>
+								this.logger.error("AirDC++ bundle listener could not be added")
+							);
+						});
+						await s.connect();
+					} catch (err) {
+						if (this.stopping) return;
+						// Name the error code only: AirDC++ errors can carry the host and login.
+						this.logger.warn(`AirDC++ bundle watcher not connected (${err?.code ?? "error"}), retrying in 60 s`);
+						await this.bundleSocket?.disconnect().catch(() => undefined);
+						this.bundleRetry = setTimeout(() => this.watchBundles(), 60_000);
+					}
+				},
+				/**
+				 * Signal 1: a `queue_bundle_status` event saying complete. Signal 2: the bundle fetched
+				 * from AirDC++ saying complete too. Core then verifies the file landed before importing.
+				 */
+				onBundleStatus: async function (event: any) {
+					if (!bundleDone(event)) return;
+					const fetched = await this.fetchBundle(event.id);
+					await this.importBundle(fetched, { event: true, bundle_fetch: bundleDone(fetched) });
+				},
+				/**
+				 * Every DOWNLOAD_POLL_MS: re-check each DC++ want against its bundle, so a file that had
+				 * not landed at the event, or an event missed while core was down, is still imported.
+				 */
+				pollBundles: async function () {
+					if (this.polling || !this.bundleSocket) return;
+					this.polling = true;
+					try {
+						const wants: { id: string }[] = await this.broker.call("library.listDownloadWants", { kind: "dc++" });
+						for (const w of wants) {
+							const fetched = await this.fetchBundle(w.id);
+							if (bundleDone(fetched)) await this.importBundle(fetched, { bundle_fetch: true });
+						}
+					} catch (err) {
+						this.logger.error(`DC++ completion poll failed (${err?.code ?? err?.name ?? "error"})`);
+					} finally {
+						this.polling = false;
+					}
+				},
+				fetchBundle: function (id: string) {
+					return this.bundleSocket.get(`queue/bundles/${id}`).catch((): null => null);
+				},
+				/** A finished bundle -> its comic file (mapped by DOWNLOAD_PATH_MAP) -> library.importDownloadedComic. */
+				importBundle: async function (bundle: any, signals: Record<string, boolean>) {
+					const b = bundleCompleted(bundle);
+					if (!b) return this.logger.info(`DC++ bundle ${bundle?.id ?? "?"}: not complete or no target`);
+					try {
+						const target = mapDownloadPath(b.target, parsePathMap(process.env.DOWNLOAD_PATH_MAP));
+						// A folder that cannot be listed is passed on as is, so core records why.
+						const file = b.directory ? await comicFileIn(COMICS_DIRECTORY, target).catch(() => target) : target;
+						// The bundle size is the file's size only for a single-file bundle.
+						const size = b.directory ? undefined : Number(bundle.size) || undefined;
+						await this.broker.call("library.importDownloadedComic", {
+							download: { kind: "dc++", id: b.id },
+							file,
+							size,
+							signals,
+						});
+					} catch (err) {
+						this.logger.error(`DC++ bundle ${b.id} import failed (${err?.code ?? err?.name ?? "error"})`);
+					}
+				},
 				sleep: (ms: number): Promise<NodeJS.Timeout> => {
 					return new Promise((resolve) => setTimeout(resolve, ms));
 				},
@@ -484,6 +557,15 @@ export default class SocketService extends Service {
 						console.log(`Found socketId ${socket.id}, no-op.`);
 					}
 				});
+				this.stopping = false;
+				this.watchBundles();
+				this.bundlePoll = setInterval(() => this.pollBundles(), envMs("DOWNLOAD_POLL_MS", 60_000));
+			},
+			async stopped() {
+				this.stopping = true;
+				clearTimeout(this.bundleRetry);
+				clearInterval(this.bundlePoll);
+				await this.bundleSocket?.disconnect();
 			},
 		});
 	}

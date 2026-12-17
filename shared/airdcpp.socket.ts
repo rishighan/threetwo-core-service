@@ -43,7 +43,8 @@ class AirDCPPSocket {
 		this.options = {
 			url: `${socketProtocol}://${configuration.hostname}/api/v1/`,
 			autoReconnect: true,
-			reconnectInterval: 5000,
+			// Seconds (airdcpp-apisocket multiplies by 1000).
+			reconnectInterval: 5,
 			logLevel: "verbose",
 			ignoredListenerEvents: [
 				"transfer_statistics",
@@ -108,6 +109,14 @@ class AirDCPPSocket {
 	 */
 	async get(endpoint: string, data: object = {}): Promise<any> {
 		return await this.socketInstance.get(endpoint, data);
+	}
+
+	/**
+	 * Runs `handler` after every (re)connect. AirDC++ drops all listeners on disconnect,
+	 * so a listener added here exists exactly once per connection.
+	 */
+	onConnected(handler: () => void): void {
+		this.socketInstance.onConnected = handler;
 	}
 
 	/**

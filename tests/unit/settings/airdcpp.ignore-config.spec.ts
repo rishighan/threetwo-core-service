@@ -10,6 +10,8 @@ jest.mock("../../../shared/airdcpp.socket", () => ({
 		get = jest.fn().mockResolvedValue([]);
 		addListener = jest.fn().mockResolvedValue(undefined);
 		post = jest.fn().mockResolvedValue({ id: 1 });
+		onConnected = jest.fn();
+		disconnect = jest.fn().mockResolvedValue(undefined);
 	},
 }));
 jest.mock("moleculer-io", () => ({}));

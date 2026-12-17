@@ -1,5 +1,15 @@
 import path from "path";
-import { downloadFilter, fileImportFields, fulfilWantUpdate, importError, importIntoWant } from "../../utils/importback.utils";
+import {
+	downloadFilter,
+	fileImportFields,
+	fulfilWantUpdate,
+	importError,
+	importIntoWant,
+	ALREADY_IN_LIBRARY,
+	FILE_NOT_FOUND,
+	listDownloadWants,
+	NO_COMIC_FILE,
+} from "../../utils/importback.utils";
 
 const ROOT = path.resolve("/comics");
 const extracted = {
@@ -100,6 +110,8 @@ const fakeModel = (doc: any) => {
 	return {
 		doc,
 		findOne: jest.fn((f: any) => ({ lean: async () => (matches(f) ? structuredClone(doc) : null) })),
+		// Another record holding the file: none unless a test says so.
+		exists: jest.fn(async (): Promise<any> => null),
 		findOneAndUpdate: jest.fn(async (f: any, u: any) => {
 			if (!matches(f)) return null;
 			apply(u);
@@ -122,13 +134,24 @@ const wantDoc = () => ({
 	},
 });
 
+const landed = async () => ({ ok: true as const });
+/** importIntoWant with complete client signals and a landed file unless `over` says otherwise. */
+const run = (m: any, download: unknown, file: string | null, extract: any, over: any = {}) =>
+	importIntoWant(m, { download, file, signals: { progress: true, state: true }, ...over.d }, {
+		root: ROOT,
+		extract,
+		verify: landed,
+		waitMs: 30 * 60_000,
+		...over.deps,
+	});
+
 describe("importIntoWant", () => {
 	const download = { kind: "torrent", id: "C12F" };
 
 	it("imports into the want's own doc and clears it; a second event changes nothing", async () => {
 		const m = fakeModel(wantDoc());
 		const extract = jest.fn(async () => fields);
-		const res = await importIntoWant(m, download, "Saga 012 (2013).cbz", ROOT, extract);
+		const res = await run(m, download, "Saga 012 (2013).cbz", extract);
 		expect(res).toMatchObject({ ok: true, state: "imported" });
 		expect(extract).toHaveBeenCalledWith(extracted.filePath);
 		expect(m.findOneAndUpdate).toHaveBeenCalledWith(
@@ -143,7 +166,7 @@ describe("importIntoWant", () => {
 		expect(m.doc.canonicalMetadata).toEqual(wantDoc().canonicalMetadata);
 
 		const before = structuredClone(m.doc);
-		expect(await importIntoWant(m, download, "Saga 012 (2013).cbz", ROOT, extract)).toEqual({ ok: true, state: "none" });
+		expect(await run(m, download, "Saga 012 (2013).cbz", extract)).toEqual({ ok: true, state: "none" });
 		expect(extract).toHaveBeenCalledTimes(1);
 		expect(m.doc).toEqual(before);
 	});
@@ -152,14 +175,14 @@ describe("importIntoWant", () => {
 		const doc = wantDoc();
 		doc.wanted.download = { kind: "dc++", id: "77", at: new Date(0) };
 		const m = fakeModel(doc);
-		const res = await importIntoWant(m, { kind: "dc++", id: 77 }, extracted.filePath, ROOT, async () => fields);
+		const res = await run(m, { kind: "dc++", id: 77 }, extracted.filePath, async () => fields);
 		expect(res.state).toBe("imported");
 	});
 
 	it("changes nothing for an unknown download", async () => {
 		const m = fakeModel(wantDoc());
 		const extract = jest.fn();
-		expect(await importIntoWant(m, { kind: "torrent", id: "ffff" }, "x.cbz", ROOT, extract)).toEqual({ ok: true, state: "none" });
+		expect(await run(m, { kind: "torrent", id: "ffff" }, "x.cbz", extract)).toEqual({ ok: true, state: "none" });
 		expect(extract).not.toHaveBeenCalled();
 		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
 	});
@@ -169,7 +192,7 @@ describe("importIntoWant", () => {
 		const extract = jest.fn(async () => {
 			throw new Error(`cannot read ${extracted.filePath}`);
 		});
-		expect(await importIntoWant(m, download, "Saga 012 (2013).cbz", ROOT, extract)).toEqual({ ok: false, state: "error" });
+		expect(await run(m, download, "Saga 012 (2013).cbz", extract)).toEqual({ ok: false, state: "error", reason: "Import failed" });
 		expect(m.doc.acquisition.source.wanted).toBe(true);
 		expect(m.doc.wanted.download.error).toBe("Import failed");
 		expect(m.doc).not.toHaveProperty("rawFileDetails");
@@ -178,11 +201,95 @@ describe("importIntoWant", () => {
 	it("refuses a file outside the library without extracting, then a retry succeeds and clears the error", async () => {
 		const m = fakeModel(wantDoc());
 		const extract = jest.fn(async () => fields);
-		expect((await importIntoWant(m, download, "../etc/passwd", ROOT, extract)).state).toBe("error");
+		expect((await run(m, download, "../etc/passwd", extract)).state).toBe("error");
 		expect(extract).not.toHaveBeenCalled();
 		expect(m.doc.wanted.download.error).toBe("Path is outside the allowed directory");
 
-		expect((await importIntoWant(m, download, "Saga 012 (2013).cbz", ROOT, extract)).state).toBe("imported");
+		expect((await run(m, download, "Saga 012 (2013).cbz", extract)).state).toBe("imported");
 		expect(m.doc.wanted.download).not.toHaveProperty("error");
+	});
+
+	it("records 'no comic file' when the download holds no archive (file null)", async () => {
+		const m = fakeModel(wantDoc());
+		const extract = jest.fn();
+		expect(await run(m, download, null, extract)).toEqual({ ok: false, state: "error", reason: NO_COMIC_FILE });
+		expect(extract).not.toHaveBeenCalled();
+		expect(m.doc.acquisition.source.wanted).toBe(true);
+		expect(m.doc.wanted.download.error).toBe(NO_COMIC_FILE);
+	});
+});
+
+describe("importIntoWant: client signals AND a landed file", () => {
+	const download = { kind: "torrent", id: "c12f" };
+	const T0 = new Date("2026-12-17T10:00:00Z");
+	const at = (min: number) => new Date(T0.getTime() + min * 60_000);
+
+	it("does nothing (not even a lookup) when a client signal is not complete", async () => {
+		const m = fakeModel(wantDoc());
+		const verify = jest.fn(landed);
+		const res = await run(m, download, "Saga 012 (2013).cbz", jest.fn(), { d: { signals: { progress: true, state: false } }, deps: { verify } });
+		expect(res).toEqual({ ok: true, state: "not-complete" });
+		expect(m.findOne).not.toHaveBeenCalled();
+		expect(verify).not.toHaveBeenCalled();
+		expect(await run(m, download, "x.cbz", jest.fn(), { d: { signals: {} } })).toEqual({ ok: true, state: "not-complete" });
+	});
+
+	it("waits while the file has not landed, passes the client size, then imports once it has", async () => {
+		const m = fakeModel(wantDoc());
+		const extract = jest.fn(async () => fields);
+		const verify = jest.fn(async () => ({ ok: false as const, reason: "unstable" as const }));
+		const waiting = await run(m, download, "Saga 012 (2013).cbz", extract, { d: { size: 10 }, deps: { verify, now: T0 } });
+		expect(waiting).toEqual({ ok: true, state: "waiting", reason: "unstable" });
+		expect(verify).toHaveBeenCalledWith(extracted.filePath, 10);
+		expect(extract).not.toHaveBeenCalled();
+		expect(m.doc.acquisition.source.wanted).toBe(true);
+		expect(m.doc.wanted.download.completedAt).toEqual(T0);
+		expect(m.doc.wanted.download).not.toHaveProperty("error");
+
+		expect((await run(m, download, "Saga 012 (2013).cbz", extract, { deps: { now: at(5) } })).state).toBe("imported");
+		expect(m.doc.acquisition.source.wanted).toBe(false);
+	});
+
+	it("gives up after the wait with a pathless FILE_NOT_FOUND", async () => {
+		const m = fakeModel(wantDoc());
+		const verify = async () => ({ ok: false as const, reason: "missing" as const });
+		await run(m, download, "Saga 012 (2013).cbz", jest.fn(), { deps: { verify, now: T0 } });
+		expect((await run(m, download, "Saga 012 (2013).cbz", jest.fn(), { deps: { verify, now: at(29) } })).state).toBe("waiting");
+		expect(m.doc.wanted.download.completedAt).toEqual(T0);
+		const res = await run(m, download, "Saga 012 (2013).cbz", jest.fn(), { deps: { verify, now: at(31) } });
+		expect(res).toEqual({ ok: false, state: "error", reason: FILE_NOT_FOUND });
+		expect(m.doc.wanted.download.error).toBe(FILE_NOT_FOUND);
+		expect(m.doc.acquisition.source.wanted).toBe(true);
+	});
+
+	it("records 'no comic file' when the landed file is not a comic archive", async () => {
+		const m = fakeModel(wantDoc());
+		const verify = async () => ({ ok: false as const, reason: "not-comic" as const });
+		expect((await run(m, download, "Saga.pdf", jest.fn(), { deps: { verify } })).reason).toBe(NO_COMIC_FILE);
+	});
+
+	it("does not import a file another record already holds (e.g. a library import ran first)", async () => {
+		const m = fakeModel(wantDoc());
+		m.exists.mockResolvedValueOnce({ _id: "other" });
+		const extract = jest.fn();
+		const res = await run(m, download, "Saga 012 (2013).cbz", extract);
+		expect(m.exists).toHaveBeenCalledWith({ "rawFileDetails.filePath": extracted.filePath, _id: { $ne: "w1" } });
+		expect(res).toEqual({ ok: false, state: "error", reason: ALREADY_IN_LIBRARY });
+		expect(extract).not.toHaveBeenCalled();
+		expect(m.doc).not.toHaveProperty("rawFileDetails");
+	});
+});
+
+describe("listDownloadWants", () => {
+	it("asks for still-wanted downloads of a kind without an import error, capped, and returns { id, _id }", async () => {
+		const limit = jest.fn(() => ({ lean: async () => [{ _id: { toString: () => "w1" }, wanted: { download: { id: "c12f" } } }] }));
+		const model = { find: jest.fn(() => ({ limit })) };
+		expect(await listDownloadWants(model, "torrent", 5000)).toEqual([{ id: "c12f", _id: "w1" }]);
+		expect(model.find).toHaveBeenCalledWith(
+			{ "wanted.download.kind": "torrent", "acquisition.source.wanted": true, "wanted.download.error": null },
+			{ "wanted.download.id": 1 }
+		);
+		expect(limit).toHaveBeenCalledWith(100);
+		await expect(listDownloadWants(model, "usenet")).rejects.toThrow(/download.kind/);
 	});
 });
