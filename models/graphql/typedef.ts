@@ -392,7 +392,40 @@ export const typeDefs = gql`
 	}
 
 	# Queries
+	type SearchHitVolume { id: Int!, name: String }
+
+	# raw is the source record: pass raw[source] to library.markWanted
+	type SearchHit {
+		source: String!
+		kind: String!
+		ids: JSON!
+		title: String!
+		issueNumber: String
+		year: Int
+		coverDate: String
+		publisher: String
+		format: String
+		volume: SearchHitVolume
+		upc: String
+		isbn: String
+		image: String
+		url: String
+		raw: JSON
+		possibleMatch: [String!]
+		owned: Boolean!
+		wanted: Boolean!
+	}
+
+	type SearchSourceStatus { source: String!, state: String! }
+
+	type SearchResult { hits: [SearchHit!]!, status: [SearchSourceStatus!]! }
+
 	type Query {
+		# Search the metadata sources; each hit says if you own or want it.
+		# limit is per source and page is that page of every source (default 1, max 50),
+		# so one page holds up to limit x sources hits.
+		search(q: String!, kind: String, sources: [String!], limit: Int, page: Int): SearchResult
+
 		# Get a single comic by ID
 		comic(id: ID!): Comic
 

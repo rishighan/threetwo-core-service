@@ -11,6 +11,7 @@
  */
 
 import Comic, { MetadataSource } from "../comic.model";
+import { searchWithOverlay } from "../../utils/search.overlay";
 import { toGraphQLSettings } from "../../utils/settings/mask-secrets";
 import { containsInsensitive, safePaginationOptions, safePredicate } from "../../utils/query.utils";
 import UserPreferences, {
@@ -32,6 +33,8 @@ import {
  */
 export const resolvers = {
 	Query: {
+		search: (_: any, args: any, context: any) => searchWithOverlay(context.broker, Comic, args),
+
 		/**
 		 * Get a single comic by ID
 		 * @async
