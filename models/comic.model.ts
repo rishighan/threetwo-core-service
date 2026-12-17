@@ -744,17 +744,6 @@ ComicSchema.index({ "rawFileDetails.filePath": 1 }); // For import statistics qu
 ComicSchema.index({ "rawFileDetails.name": 1 }); // For duplicate detection
 ComicSchema.index({ "wanted.volume.id": 1 }); // For wanted comics queries
 ComicSchema.index({ "acquisition.source.wanted": 1 }); // The wanted flag readers
-// One want per (source, volume, issue). Wants without a volume id (pull list) are deduped by wantedKey.
-ComicSchema.index(
-	{ "wanted.source": 1, "wanted.volume.id": 1, "wanted.issue.id": 1 },
-	{
-		unique: true,
-		partialFilterExpression: {
-			"acquisition.source.wanted": true,
-			"wanted.volume.id": { $exists: true },
-		},
-	}
-);
 
 /**
  * Comic Model
