@@ -257,6 +257,12 @@ export function mergeArrayField(
 	return allValues;
 }
 
+const TRADE = /trade|\btpb\b|hard\s?cover|graphic novel|collect/i;
+
+/** Normalise a source's format text to the canonical "issue" | "trade". */
+export const toFormat = (text?: string | null): "issue" | "trade" =>
+	text && TRADE.test(text) ? "trade" : "issue";
+
 /**
  * Build canonical metadata from multiple sources
  */
@@ -373,7 +379,25 @@ export function buildCanonicalMetadata(
 				data: sourcedMetadata.comicInfo,
 			},
 		],
-	};
+		// Normalised to issue|trade. ComicVine has no format field: guess from its deck/description.
+		format: [
+			{
+				source: MetadataSource.COMICVINE,
+				pick: (d: any) => toFormat(d.deck || d.description),
+				data: sourcedMetadata.comicvine,
+			},
+			{
+				source: MetadataSource.METRON,
+				pick: (d: any) => d.series?.series_type?.name && toFormat(d.series.series_type.name),
+				data: sourcedMetadata.metron,
+			},
+			{
+				source: MetadataSource.GRAND_COMICS_DATABASE,
+				pick: (d: any) => d.story_set?.[0]?.type && toFormat(d.story_set[0].type),
+				data: sourcedMetadata.gcd,
+			},
+		],
+	} as Record<string, any[]>;
 
 	// Resolve each field
 	for (const [fieldName, mappings] of Object.entries(fieldMappings)) {
@@ -382,7 +406,9 @@ export function buildCanonicalMetadata(
 		for (const mapping of mappings) {
 			if (!mapping.data) continue;
 
-			const value = getNestedValue(mapping.data, mapping.path);
+			const value = mapping.pick
+				? mapping.pick(mapping.data)
+				: getNestedValue(mapping.data, mapping.path);
 			if (value !== null && value !== undefined) {
 				candidates.push({
 					value,

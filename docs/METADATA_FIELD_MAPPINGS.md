@@ -40,10 +40,12 @@ Dot-notation paths are relative to `sourcedMetadata.<source>`
 | `notes` | TBD | TBD | `notes` | TBD | `Notes` | TBD | TBD |
 | `pageCount` | TBD | `page_count` | `page_count` | TBD | `PageCount` | TBD | `pageCount` |
 | `ageRating` | TBD | `rating.name` | `rating` | TBD | `AgeRating` | TBD | TBD |
-| `format` | TBD | `series.series_type.name` | `story_set[0].type` | TBD | `Format` | TBD | `format` |
+| `format` | `deck` / `description` (heuristic guess) | `series.series_type.name` | `story_set[0].type` | TBD | `Format` | TBD | `format` |
 | `communityRating` | TBD | TBD | TBD | `rating` | TBD | TBD | TBD |
 | `coverImage` | `image.original_url` | `image` | `cover` | `cover` | TBD | TBD | `thumbnail.path + "." + thumbnail.extension` |
 
+
+`format` is stored normalised as `issue` or `trade` (matched on trade/TPB/hardcover/graphic novel/collect). ComicVine has no format field, so its value is a low-confidence guess from `deck`/`description`; correct it with `userOverride`. `series` and `arc` are want-level values set by `library.markWanted`, never derived from source data.
 ---
 
 ## Array / Nested Fields
