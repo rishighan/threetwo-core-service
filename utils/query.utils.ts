@@ -76,3 +76,16 @@ export const wantedQuery = ({ skip, page, limit }: { skip?: unknown; page?: unkn
 
 /** Elasticsearch query for wanted records: the single flag. */
 export const wantedEsQuery = () => ({ term: { [WANTED_FLAG]: true } });
+
+/** Mongo filter for the library: every record except a want with no imported file (it lives on the Wanted page). */
+export const libraryFilter = () => ({
+	$nor: [{ [WANTED_FLAG]: true, "rawFileDetails.filePath": { $not: { $type: "string" } } }],
+});
+
+/** Elasticsearch counterpart of libraryFilter: `query` without the wants that have no file. */
+export const libraryEsQuery = (query: object) => ({
+	bool: {
+		must: query,
+		must_not: { bool: { filter: wantedEsQuery(), must_not: { exists: { field: "rawFileDetails.filePath" } } } },
+	},
+});

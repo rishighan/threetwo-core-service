@@ -1,6 +1,8 @@
 import {
 	containsInsensitive,
 	esPage,
+	libraryEsQuery,
+	libraryFilter,
 	MAX_PAGE_LIMIT,
 	MAX_SEARCH_SIZE,
 	msearchBody,
@@ -9,6 +11,7 @@ import {
 	wantedEsQuery,
 	wantedQuery,
 } from "../../utils/query.utils";
+import sift from "sift"; // mongoose's own query matcher
 
 describe("containsInsensitive", () => {
 	it("treats regex syntax as literal text", () => {
@@ -125,5 +128,29 @@ describe("wantedQuery", () => {
 describe("wantedEsQuery", () => {
 	it("is a term on the flag", () => {
 		expect(wantedEsQuery()).toEqual({ term: { "acquisition.source.wanted": true } });
+	});
+});
+
+describe("libraryFilter", () => {
+	const wanted = { acquisition: { source: { wanted: true } } };
+	it("drops a want with no file and keeps everything else", () => {
+		const docs = [wanted, { ...wanted, rawFileDetails: { filePath: "/c/a.cbz" } }, { rawFileDetails: { filePath: "/c/b.cbz" } }, {}];
+		expect(docs.map(sift(libraryFilter() as any))).toEqual([false, true, true, true]);
+	});
+});
+
+describe("libraryEsQuery", () => {
+	it("keeps the query and excludes a want with no file", () => {
+		expect(libraryEsQuery({ match_all: {} })).toEqual({
+			bool: {
+				must: { match_all: {} },
+				must_not: {
+					bool: {
+						filter: { term: { "acquisition.source.wanted": true } },
+						must_not: { exists: { field: "rawFileDetails.filePath" } },
+					},
+				},
+			},
+		});
 	});
 });

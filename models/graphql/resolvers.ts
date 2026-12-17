@@ -14,7 +14,7 @@ import Comic, { MetadataSource } from "../comic.model";
 import { searchWithOverlay } from "../../utils/search.overlay";
 import { seriesStateFor } from "../../utils/series.utils";
 import { toGraphQLSettings } from "../../utils/settings/mask-secrets";
-import { containsInsensitive, safePaginationOptions, safePredicate } from "../../utils/query.utils";
+import { containsInsensitive, libraryFilter, safePaginationOptions, safePredicate } from "../../utils/query.utils";
 import UserPreferences, {
 	ConflictResolutionStrategy,
 } from "../userpreferences.model";
@@ -429,7 +429,7 @@ export const resolvers = {
 			}
 		) => {
 			try {
-				const query: any = {};
+				const query: any = libraryFilter();
 
 				// Build search query
 				if (search) {
