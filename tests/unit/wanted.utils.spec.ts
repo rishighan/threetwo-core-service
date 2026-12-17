@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { isOwned, placeWant, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { isOwned, placeUnwant, placeWant, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -240,5 +240,57 @@ describe("placeWant owned lookup", () => {
 		expect(wantSourcedMetadata(locg)).toEqual({ locg: { title: "X", id: "5" } });
 		await placeWant(m, locg, {});
 		expect(m.create.mock.calls[1][0].sourcedMetadata.locg.id).toBe("5");
+	});
+});
+
+describe("placeUnwant", () => {
+	const model = (doc: any) => ({
+		findOne: jest.fn(() => ({ lean: async () => doc })),
+		updateOne: jest.fn(),
+		deleteOne: jest.fn(),
+	});
+	const w = validateWant(req());
+
+	it("absent: no record, nothing written", async () => {
+		const m = model(null);
+		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "absent" });
+		expect(m.findOne).toHaveBeenCalledWith(wantFilter(w));
+		expect(m.updateOne).not.toHaveBeenCalled();
+		expect(m.deleteOne).not.toHaveBeenCalled();
+	});
+
+	it("cleared: an imported file keeps the record, only the want is unset", async () => {
+		const m = model({ _id: "a", rawFileDetails: { filePath: "/c/a.cbz" } });
+		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "cleared" });
+		expect(m.updateOne).toHaveBeenCalledWith(
+			{ _id: "a" },
+			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } }
+		);
+		expect(m.deleteOne).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["directconnect", { directconnect: { downloads: [{}] } }],
+		["torrent", { torrent: [{ infoHash: "x" }] }],
+	])("cleared: %s download records keep the record", async (_n, acquisition) => {
+		const m = model({ _id: "b", acquisition });
+		expect(await placeUnwant(m, w)).toMatchObject({ state: "cleared" });
+		expect(m.deleteOne).not.toHaveBeenCalled();
+	});
+
+	it("removed: a pure placeholder is deleted", async () => {
+		const m = model({ _id: "c", acquisition: { directconnect: { downloads: [] }, torrent: [] } });
+		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "removed" });
+		expect(m.deleteOne).toHaveBeenCalledWith({ _id: "c" });
+		expect(m.updateOne).not.toHaveBeenCalled();
+	});
+
+	it("a series want is matched by its own filter only (issue wants are never queried)", async () => {
+		const series = validateWant(req({ kind: "series", issue: undefined }));
+		const m = model({ _id: "s" });
+		await placeUnwant(m, series);
+		expect(m.findOne).toHaveBeenCalledTimes(1);
+		expect(m.findOne).toHaveBeenCalledWith(expect.objectContaining({ "wanted.issue.id": null }));
+		expect(m.deleteOne).toHaveBeenCalledWith({ _id: "s" });
 	});
 });

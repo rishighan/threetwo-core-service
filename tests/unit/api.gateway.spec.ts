@@ -29,6 +29,7 @@ describe("API gateway whitelist", () => {
 				"library.getComicBooks",
 				"library.rawImportToDB",
 				"library.markWanted",
+				"library.unmarkWanted",
 				"search.issue",
 				"settings.patch",
 				"imagetransformation.analyze",

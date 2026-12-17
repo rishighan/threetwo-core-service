@@ -139,3 +139,24 @@ export const placeWant = async (model: any, want: Want, canonical: any) => {
 	}
 	return { ok: true, state: "created" };
 };
+
+const hasDownloads = (doc: any): boolean =>
+	!!(doc?.acquisition?.directconnect?.downloads?.length || doc?.acquisition?.torrent?.length);
+
+/**
+ * Remove a want. A record with an imported file or downloads keeps its data and only loses
+ * the want; a pure placeholder is deleted. Series wants do not touch their issue wants.
+ */
+export const placeUnwant = async (model: any, want: Want) => {
+	const existing = await model.findOne(wantFilter(want)).lean();
+	if (!existing) return { ok: true, state: "absent" };
+	if (isOwned(existing) || hasDownloads(existing)) {
+		await model.updateOne(
+			{ _id: existing._id },
+			{ $set: { "acquisition.source.wanted": false }, $unset: { wanted: "" } }
+		);
+		return { ok: true, state: "cleared" };
+	}
+	await model.deleteOne({ _id: existing._id });
+	return { ok: true, state: "removed" };
+};

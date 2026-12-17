@@ -44,7 +44,7 @@ import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import UserPreferences from "../models/userpreferences.model";
 import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
-import { placeWant, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
+import { placeUnwant, placeWant, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
@@ -652,6 +652,24 @@ export default class ImportService extends Service {
 						const prefs = (await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences();
 						const canonical = buildCanonicalMetadata(wantSourcedMetadata(want), convertPreferences(prefs));
 						return placeWant(Comic, want, canonical);
+					},
+				},
+				/**
+				 * Takes a want back (same input as markWanted). Returns { ok, state:
+				 * "absent"|"cleared"|"removed" }: an imported or downloaded record only loses
+				 * its want, a pure placeholder is deleted. Elasticsearch is not touched.
+				 */
+				unmarkWanted: {
+					rest: "POST /unmarkWanted",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let want;
+						try {
+							want = validateWant(ctx.params);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						return placeUnwant(Comic, want);
 					},
 				},
 				/**

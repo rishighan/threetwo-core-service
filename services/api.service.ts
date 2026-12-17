@@ -24,6 +24,7 @@ export const API_WHITELIST = [
   "library.getComicBooksByIds",
   "library.rawImportToDB",
   "library.markWanted",
+  "library.unmarkWanted",
   "search.issue",
   "settings.registry",
   "settings.values",
