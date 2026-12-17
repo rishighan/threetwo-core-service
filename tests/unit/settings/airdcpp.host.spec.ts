@@ -50,7 +50,7 @@ describe("airdcpp.getHubs without host", () => {
 		jest.doMock("../../../utils/airdcpp.host", () => ({ resolveAirDCPPHost: resolve }));
 		jest.doMock("../../../shared/airdcpp.socket", () => ({
 			__esModule: true,
-			default: jest.fn().mockImplementation(() => ({ connect, get })),
+			default: jest.fn().mockImplementation(() => ({ connect, get, disconnect: async () => undefined })),
 		}));
 		const AirDCPPService = require("../../../services/airdcpp.service").default;
 		const broker = new ServiceBroker({ logger: false });
