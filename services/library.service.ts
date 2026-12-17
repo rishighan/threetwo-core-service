@@ -44,6 +44,7 @@ import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import UserPreferences from "../models/userpreferences.model";
 import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
+import { expandSeries, validateExpansion } from "../utils/series.utils";
 import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateOutcome, validateWant, wantFilter, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
@@ -653,6 +654,27 @@ export default class ImportService extends Service {
 						const prefs = (await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences();
 						const canonical = buildCanonicalMetadata(wantSourcedMetadata(want), convertPreferences(prefs));
 						return placeWant(Comic, want, canonical);
+					},
+				},
+				/**
+				 * Expands a still-wanted series into issue wants: { source, volume: { id }, issues:
+				 * [{ id, issueNumber, coverDate }] } (the acquisition service fetches the list).
+				 * Each new issue is placed like markWanted, owned and already wanted issues are
+				 * skipped, at most 100 per call. Returns { ok, state, created, skipped, owned, deferred }.
+				 * Broker-only: never on the gateway.
+				 */
+				expandSeriesWant: {
+					visibility: "public",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let input;
+						try {
+							input = validateExpansion(ctx.params);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						const prefs = convertPreferences((await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences());
+						return expandSeries(Comic, input, (w) => buildCanonicalMetadata(wantSourcedMetadata(w), prefs));
 					},
 				},
 				/**

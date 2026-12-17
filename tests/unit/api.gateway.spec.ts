@@ -22,6 +22,7 @@ describe("API gateway whitelist", () => {
 		"library.setWantedSearch",
 		"library.setWantedDownload",
 		"library.listDownloadWants",
+		"library.expandSeriesWant",
 	])("does not expose %s", (action) => {
 		expect(API_WHITELIST).not.toContain(action);
 	});
