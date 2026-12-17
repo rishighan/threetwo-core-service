@@ -1,0 +1,102 @@
+import {
+	containsInsensitive,
+	esPage,
+	MAX_PAGE_LIMIT,
+	MAX_SEARCH_SIZE,
+	msearchBody,
+	safePaginationOptions,
+	safePredicate,
+} from "../../utils/query.utils";
+
+describe("containsInsensitive", () => {
+	it("treats regex syntax as literal text", () => {
+		const re = containsInsensitive("Batman (1940) .*");
+		expect(re.test("batman (1940) .* #1")).toBe(true);
+		expect(re.test("Batman 1940 anything")).toBe(false);
+	});
+
+	it("does not throw on an unbalanced pattern", () => {
+		expect(() => containsInsensitive("(")).not.toThrow();
+		expect(containsInsensitive("(").test("a ( b")).toBe(true);
+	});
+});
+
+describe("safePredicate", () => {
+	it("accepts the frontend predicates (object or JSON string)", () => {
+		expect(safePredicate({})).toEqual({});
+		expect(safePredicate(undefined)).toEqual({});
+		expect(safePredicate({ "importStatus.isRawFileMissing": true })).toEqual({
+			"importStatus.isRawFileMissing": true,
+		});
+		expect(safePredicate('{"acquisition.source.wanted": true}')).toEqual({
+			"acquisition.source.wanted": true,
+		});
+	});
+
+	it.each([
+		[{ $where: "sleep(1000)" }],
+		[{ $expr: { $function: {} } }],
+		[{ "rawFileDetails.name": "x" }],
+		[{ "importStatus.isRawFileMissing": { $ne: false } }],
+		[{ "acquisition.source.wanted": { $regex: ".*" } }],
+		['{"$where": "1"}'],
+		[[]],
+	])("rejects %j", (predicate) => {
+		expect(() => safePredicate(predicate)).toThrow();
+	});
+});
+
+describe("safePaginationOptions", () => {
+	it("keeps paging fields and caps limit", () => {
+		expect(safePaginationOptions({ page: 2, limit: 25, sort: '{"updatedAt": -1}' })).toEqual({
+			page: 2,
+			limit: 25,
+			sort: '{"updatedAt": -1}',
+		});
+		expect(safePaginationOptions({ limit: 10 ** 9 }).limit).toBe(MAX_PAGE_LIMIT);
+		expect(safePaginationOptions({ limit: -5 }).limit).toBe(1);
+	});
+
+	it("drops populate, select and pagination:false", () => {
+		expect(
+			safePaginationOptions({ populate: "x", select: "+secret", pagination: false, page: 1 })
+		).toEqual({ page: 1 });
+		expect(safePaginationOptions(undefined)).toEqual({});
+	});
+});
+
+describe("esPage", () => {
+	it("returns only from/size, so an index field cannot pass through", () => {
+		expect(esPage({ size: 25, from: 50, index: "*" } as any)).toEqual({ size: 25, from: 50 });
+	});
+
+	it("caps size and keeps from+size inside the 10000 window", () => {
+		expect(esPage({ size: 10 ** 6 }).size).toBe(MAX_SEARCH_SIZE);
+		const p = esPage({ size: 25, from: 10 ** 6 });
+		expect(p.from + p.size).toBe(10000);
+		expect(esPage({ size: "x", from: -3 })).toEqual({ size: 10, from: 0 });
+		expect(esPage(undefined)).toEqual({ size: 10, from: 0 });
+	});
+});
+
+describe("msearchBody", () => {
+	it("fixes the header to the comics index and keeps only the query", () => {
+		const body = msearchBody([
+			[{ index: ".security*" }, { query: { match_all: {} }, script_fields: { x: {} }, size: 10000 }],
+		]);
+		const lines = body.trim().split("\n").map((l) => JSON.parse(l));
+		expect(lines).toEqual([
+			{ index: "comics", search_type: "dfs_query_then_fetch" },
+			{ query: { match_all: {} } },
+		]);
+		expect(body.endsWith("\n")).toBe(true);
+	});
+
+	it("handles several pairs", () => {
+		const body = msearchBody([
+			[{ index: "comics" }, { query: { term: { a: 1 } } }],
+			[{ index: "comics" }, { query: { term: { b: 2 } } }],
+		]);
+		expect(body.trim().split("\n")).toHaveLength(4);
+	});
+});

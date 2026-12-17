@@ -9,9 +9,10 @@ import {
 
 import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
-import { flatten, isEmpty, isNil, isUndefined, map, result } from "lodash";
+import { isEmpty, isNil, isUndefined, map, result } from "lodash";
 import { eSClient } from "../models/comic.model";
 import { buildSearchSort } from "../utils/search.utils";
+import { COMICS_INDEX, esPage, msearchBody } from "../utils/query.utils";
 const s = eSClient.helpers.msearch();
 
 export default class SettingsService extends Service {
@@ -40,15 +41,8 @@ export default class SettingsService extends Service {
 							];
 						}>
 					) {
-						const flattenedQueryArray = flatten(
-							ctx.params.elasticSearchQueries
-						);
-						let queries = flattenedQueryArray
-							.map((item) => JSON.stringify(item))
-							.join("\n");
-						queries += "\n";
 						const { responses } = await eSClient.msearch({
-							body: queries,
+							body: msearchBody(ctx.params.elasticSearchQueries),
 						});
 
 						responses.forEach((match) => {
@@ -127,7 +121,7 @@ export default class SettingsService extends Service {
 									break;
 								case "missingFiles":
 									Object.assign(eSQuery, {
-										term: query,
+										term: { "importStatus.isRawFileMissing": true },
 									});
 									break;
 							}
@@ -137,12 +131,12 @@ export default class SettingsService extends Service {
 							console.log(JSON.stringify(eSQuery, null, 2));
 							const result = await eSClient.search(
 								{
-									index: "comics",
+									...esPage(pagination),
+									index: COMICS_INDEX,
 									body: {
 										query: eSQuery,
 										...(sort && { sort }),
 									},
-									...pagination,
 								},
 								{ hydrate: true }
 							);

@@ -12,6 +12,7 @@
 
 import Comic, { MetadataSource } from "../comic.model";
 import { toGraphQLSettings } from "../../utils/settings/mask-secrets";
+import { containsInsensitive, safePaginationOptions, safePredicate } from "../../utils/query.utils";
 import UserPreferences, {
 	ConflictResolutionStrategy,
 } from "../userpreferences.model";
@@ -108,18 +109,10 @@ export const resolvers = {
 			}
 		) => {
 			try {
-				// Parse predicate if it's a JSON string (from scalar type)
-				let parsedPredicate = predicate;
-				if (typeof predicate === 'string') {
-					try {
-						parsedPredicate = JSON.parse(predicate);
-					} catch (parseError) {
-						console.error("Error parsing predicate JSON:", parseError);
-						throw new Error("Invalid predicate format: must be valid JSON");
-					}
-				}
-
-				const result = await Comic.paginate(parsedPredicate, paginationOptions);
+				const result = await Comic.paginate(
+					safePredicate(predicate),
+					safePaginationOptions(paginationOptions)
+				);
 
 				// Ensure all sourcedMetadata fields are present for each comic
 				if (result.docs) {
@@ -434,21 +427,18 @@ export const resolvers = {
 				// Build search query
 				if (search) {
 					query.$or = [
-						{ "canonicalMetadata.title.value": new RegExp(search, "i") },
-						{ "canonicalMetadata.series.value": new RegExp(search, "i") },
-						{ "rawFileDetails.name": new RegExp(search, "i") },
+						{ "canonicalMetadata.title.value": containsInsensitive(search) },
+						{ "canonicalMetadata.series.value": containsInsensitive(search) },
+						{ "rawFileDetails.name": containsInsensitive(search) },
 					];
 				}
 
 				if (publisher) {
-					query["canonicalMetadata.publisher.value"] = new RegExp(
-						publisher,
-						"i"
-					);
+					query["canonicalMetadata.publisher.value"] = containsInsensitive(publisher);
 				}
 
 				if (series) {
-					query["canonicalMetadata.series.value"] = new RegExp(series, "i");
+					query["canonicalMetadata.series.value"] = containsInsensitive(series);
 				}
 
 				const options = {

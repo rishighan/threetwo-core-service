@@ -57,6 +57,7 @@ const through2 = require("through2");
 import klaw from "klaw";
 import path from "path";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
+import { safePaginationOptions, safePredicate } from "../utils/query.utils";
 import AirDCPPSocket from "../shared/airdcpp.socket";
 import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { importComicViaGraphQL } from "../utils/import.graphql.utils";
@@ -1376,10 +1377,10 @@ export default class ImportService extends Service {
 							predicate: object;
 						}>
 					) {
-						return await Comic.paginate(ctx.params.predicate, {
-							...ctx.params.paginationOptions,
-							// allowDiskUse: true,
-						});
+						return await Comic.paginate(
+							safePredicate(ctx.params.predicate),
+							safePaginationOptions(ctx.params.paginationOptions)
+						);
 					},
 				},
 				/** Fetches a single comic document by its Mongo `_id`. */
