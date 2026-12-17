@@ -32,19 +32,23 @@ class AirDCPPSocket {
 	 * @param {{ protocol: string; hostname: string; username: string; password: string }} configuration
 	 *   Connection configuration: protocol (ws or wss), hostname, username, and password.
 	 */
-	constructor(configuration: {
-		protocol: string;
-		hostname: string;
-		username: string;
-		password: string;
-	}) {
+	constructor(
+		configuration: {
+			protocol: string;
+			hostname: string;
+			username: string;
+			password: string;
+		},
+		overrides: { reconnectInterval?: number } = {}
+	) {
 		const socketProtocol =
 			configuration.protocol === "https" ? "wss" : "ws";
 		this.options = {
 			url: `${socketProtocol}://${configuration.hostname}/api/v1/`,
 			autoReconnect: true,
-			// Seconds (airdcpp-apisocket multiplies by 1000).
-			reconnectInterval: 5,
+			// Seconds (airdcpp-apisocket multiplies by 1000): about 83 min, so a socket that
+			// is never closed retries rarely. The persistent bundle watcher passes its own.
+			reconnectInterval: 5000,
 			logLevel: "verbose",
 			ignoredListenerEvents: [
 				"transfer_statistics",
@@ -53,6 +57,7 @@ class AirDCPPSocket {
 			],
 			username: configuration.username,
 			password: configuration.password,
+			...overrides,
 		};
 		// Initialize the AirDC++ socket instance
 		this.socketInstance = Socket(this.options, WebSocket as any);

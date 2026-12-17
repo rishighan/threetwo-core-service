@@ -19,6 +19,9 @@ import { namespace } from "../moleculer.config";
 // Context type carrying the Socket.IO socket in meta
 type SocketCtx<P> = Context<P, { socket: IOSocket }>;
 
+/** How long socket.search keeps its AirDC++ socket open for results (and downloads from them). */
+export const SEARCH_SOCKET_MS = 5 * 60_000;
+
 export default class SocketService extends Service {
 	// @ts-ignore
 	public constructor(
@@ -163,8 +166,11 @@ export default class SocketService extends Service {
 								`search/${instance.id}/hub_search`,
 								query
 							);
+							// Results arrive over this socket for a while; close it once any search is long over.
+							setTimeout(() => ADCPPSocket.disconnect().catch(() => undefined), SEARCH_SOCKET_MS).unref();
 							return { searchInstanceId: instance.id };
 						} catch (error) {
+							await ADCPPSocket?.disconnect().catch(() => undefined);
 							await namespacedInstance.emit(
 								"searchError",
 								error.message
@@ -177,8 +183,6 @@ export default class SocketService extends Service {
 									error,
 								}
 							);
-						} finally {
-							// await ADCPPSocket.disconnect();
 						}
 					},
 				},
@@ -256,7 +260,7 @@ export default class SocketService extends Service {
 								}
 							);
 						} finally {
-							// await ADCPPSocket.disconnect();
+							await ADCPPSocket.disconnect().catch(() => undefined);
 						}
 					},
 				},
@@ -422,12 +426,15 @@ export default class SocketService extends Service {
 					try {
 						const h = await resolveAirDCPPHost(this.broker);
 						if (this.stopping) return;
-						const s = new AirDCPPSocket({
-							protocol: h.protocol,
-							hostname: `${h.hostname}:${h.port}`,
-							username: h.username,
-							password: h.password,
-						});
+						const s = new AirDCPPSocket(
+							{
+								protocol: h.protocol,
+								hostname: `${h.hostname}:${h.port}`,
+								username: h.username,
+								password: h.password,
+							},
+							{ reconnectInterval: 5 }
+						);
 						this.bundleSocket = s;
 						s.onConnected(() => {
 							s.addListener("queue", "queue_bundle_status", (b: any) => this.onBundleStatus(b)).catch(() =>

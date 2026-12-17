@@ -75,8 +75,12 @@ export default class AirDCPPService extends Service {
 								username,
 								password,
 							});
-							await airDCPPSocket.connect();
-							return await airDCPPSocket.get(`hubs`);
+							try {
+								await airDCPPSocket.connect();
+								return await airDCPPSocket.get(`hubs`);
+							} finally {
+								await airDCPPSocket.disconnect().catch(() => undefined);
+							}
 						} catch (err) {
 							throw err;
 						}
