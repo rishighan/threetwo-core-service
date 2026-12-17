@@ -10,6 +10,7 @@ const SocketIOService = require("moleculer-io");
 const { v4: uuidv4 } = require("uuid");
 import AirDCPPSocket from "../shared/airdcpp.socket";
 import { resolveAirDCPPHost } from "../utils/airdcpp.host";
+import { forwardSearchEvents } from "../utils/airdcpp.search.utils";
 import type { Socket as IOSocket } from "socket.io";
 import { namespace } from "../moleculer.config";
 
@@ -153,67 +154,16 @@ export default class SocketService extends Service {
 								query
 							);
 
-							// Send the instance to the client
+							// Every event carries searchInstanceId so a caller can tie results to its search.
 							await namespacedInstance.emit("searchInitiated", {
 								instance,
+								searchInstanceId: instance.id,
 							});
-
-							// Setting up listeners
-							await ADCPPSocket.addListener(
-								`search`,
-								`search_result_added`,
-								(groupedResult) => {
-									console.log(
-										JSON.stringify(groupedResult, null, 4)
-									);
-									namespacedInstance.emit(
-										"searchResultAdded",
-										groupedResult
-									);
-								},
-								instance.id
-							);
-
-							await ADCPPSocket.addListener(
-								`search`,
-								`search_result_updated`,
-								(updatedResult) => {
-									namespacedInstance.emit(
-										"searchResultUpdated",
-										updatedResult
-									);
-								},
-								instance.id
-							);
-
-							await ADCPPSocket.addListener(
-								`search`,
-								`search_hub_searches_sent`,
-								async (searchInfo) => {
-									await this.sleep(5000);
-									const currentInstance =
-										await ADCPPSocket.get(
-											`search/${instance.id}`
-										);
-									// Send the instance to the client
-									await namespacedInstance.emit(
-										"searchesSent",
-										{
-											searchInfo,
-										}
-									);
-									if (currentInstance.result_count === 0) {
-										console.log("No more search results.");
-										namespacedInstance.emit(
-											"searchComplete",
-											{
-												message:
-													"No more search results.",
-											}
-										);
-									}
-								},
-								instance.id
+							await forwardSearchEvents(
+								ADCPPSocket,
+								instance.id,
+								(event, data) => namespacedInstance.emit(event, data),
+								(ms) => this.sleep(ms)
 							);
 
 							// Perform the actual search
@@ -221,6 +171,7 @@ export default class SocketService extends Service {
 								`search/${instance.id}/hub_search`,
 								query
 							);
+							return { searchInstanceId: instance.id };
 						} catch (error) {
 							await namespacedInstance.emit(
 								"searchError",

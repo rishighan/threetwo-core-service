@@ -44,7 +44,7 @@ import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import UserPreferences from "../models/userpreferences.model";
 import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
-import { placeUnwant, placeWant, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
+import { placeUnwant, placeWant, recordSearch, validateOutcome, validateWant, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
@@ -670,6 +670,25 @@ export default class ImportService extends Service {
 							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
 						}
 						return placeUnwant(Comic, want);
+					},
+				},
+				/**
+				 * Records the last acquisition search on a want: { ...markWanted input,
+				 * outcome: "found"|"none"|"error" } sets wanted.lastSearch { at, outcome }.
+				 * Called by the acquisition service over the broker: never on the gateway.
+				 */
+				setWantedSearch: {
+					visibility: "public",
+					params: {},
+					async handler(ctx: Context<any>) {
+						let want;
+						try {
+							want = validateWant(ctx.params);
+							validateOutcome(ctx.params.outcome);
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_WANT");
+						}
+						return recordSearch(Comic, want, ctx.params.outcome);
 					},
 				},
 				/**

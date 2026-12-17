@@ -19,6 +19,7 @@ describe("API gateway whitelist", () => {
 		"imagetransformation.resize",
 		"settings.get",
 		"settings.getSettings",
+		"library.setWantedSearch",
 	])("does not expose %s", (action) => {
 		expect(API_WHITELIST).not.toContain(action);
 	});

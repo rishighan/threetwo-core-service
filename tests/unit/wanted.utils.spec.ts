@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { isOwned, placeUnwant, placeWant, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { isOwned, placeUnwant, placeWant, recordSearch, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -292,5 +292,31 @@ describe("placeUnwant", () => {
 		expect(m.findOne).toHaveBeenCalledTimes(1);
 		expect(m.findOne).toHaveBeenCalledWith(expect.objectContaining({ "wanted.issue.id": null }));
 		expect(m.deleteOne).toHaveBeenCalledWith({ _id: "s" });
+	});
+});
+
+describe("recordSearch", () => {
+	const model = () => ({ updateOne: jest.fn(async () => ({ matchedCount: 1 })) });
+	const w = validateWant(req());
+	const at = new Date("2026-12-16T00:00:00Z");
+
+	it.each(["found", "none", "error"])("writes wanted.lastSearch %s on the still-wanted record", async (outcome) => {
+		const m = model();
+		expect(await recordSearch(m, w, outcome, at)).toEqual({ ok: true, matched: 1 });
+		expect(m.updateOne).toHaveBeenCalledWith(
+			{ ...wantFilter(w), "acquisition.source.wanted": true },
+			{ $set: { "wanted.lastSearch": { at, outcome } } }
+		);
+	});
+
+	it("rejects an unknown outcome without writing", async () => {
+		const m = model();
+		await expect(recordSearch(m, w, "maybe", at)).rejects.toThrow(/outcome must be one of/);
+		expect(m.updateOne).not.toHaveBeenCalled();
+	});
+
+	it("reports 0 matched when the want is gone", async () => {
+		const m = { updateOne: jest.fn(async () => ({ matchedCount: 0 })) };
+		expect(await recordSearch(m, w, "none", at)).toEqual({ ok: true, matched: 0 });
 	});
 });

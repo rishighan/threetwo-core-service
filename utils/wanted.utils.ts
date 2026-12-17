@@ -160,3 +160,25 @@ export const placeUnwant = async (model: any, want: Want) => {
 	await model.deleteOne({ _id: existing._id });
 	return { ok: true, state: "removed" };
 };
+
+export const SEARCH_OUTCOMES = ["found", "none", "error"] as const;
+
+/** Throws unless the outcome is one wanted.lastSearch accepts. */
+export const validateOutcome = (outcome: unknown) => {
+	if (!SEARCH_OUTCOMES.includes(outcome as any)) {
+		throw new Error("outcome must be one of " + SEARCH_OUTCOMES.join("|"));
+	}
+};
+
+/**
+ * Record the result of the last acquisition search on a wanted record (wanted.lastSearch).
+ * Only a record that is still wanted is touched. Throws on an unknown outcome.
+ */
+export const recordSearch = async (model: any, want: Want, outcome: string, at = new Date()) => {
+	validateOutcome(outcome);
+	const res = await model.updateOne(
+		{ ...wantFilter(want), "acquisition.source.wanted": true },
+		{ $set: { "wanted.lastSearch": { at, outcome } } }
+	);
+	return { ok: true, matched: res?.matchedCount ?? 0 };
+};
