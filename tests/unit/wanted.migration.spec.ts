@@ -1,13 +1,27 @@
+// The real model needs utils/search.utils, which only exists in the owner's WIP.
+jest.mock("../../models/comic.model", () => ({
+	MetadataSource: { COMICVINE: "comicvine", METRON: "metron", GRAND_COMICS_DATABASE: "gcd", LOCG: "locg", COMICINFO_XML: "comicinfo" },
+}));
 import {
-	applySet, convertLocgPullListRow, dedupe, hasIndex, ISSUE_FORMAT, isLegacyVolume, LEGACY_FIELDS,
-	locgIdFromUrl, mustKeep, planMigration, splitWantedVolume, summarize, toId, toUpdateDoc,
+	applySet, convertLocgPullListRow, dedupe, hasIndex, ISSUE_FORMAT, isLegacyVolume, isPullListRow,
+	LEGACY_CLEANUP_FILTER, LEGACY_FIELDS, LEGACY_VOLUME_FILTER, locgIdFromUrl, mustKeep, planMigration as plan2,
+	splitWantedVolume as split2, summarize, toId, toUpdateDoc,
 } from "../../utils/wanted.migration.utils";
 import { LOCG_WANT_UNIQUE_INDEX, WANTED_UNIQUE_INDEX, wantedKey } from "../../utils/wanted.utils";
+
+const prefs: any = {
+	sourcePriorities: ["comicvine", "metron", "gcd", "locg", "comicinfo"].map((source, i) => ({ source, priority: i + 1, enabled: true })),
+	conflictResolution: "priority",
+	minConfidenceThreshold: 0,
+	preferRecent: false,
+};
+const splitWantedVolume = (doc: any) => split2(doc, prefs);
+const planMigration = (docs: any[]) => plan2(docs, prefs);
 
 const legacy = (wanted: any, extra: any = {}) => ({
 	_id: "L1",
 	wanted: { source: "comicvine", volume: { id: 4050, name: "Saga", url: "u", image: [] }, ...wanted },
-	sourcedMetadata: { comicvine: { id: 4050, name: "Saga", start_year: "2012" } },
+	sourcedMetadata: { comicvine: { id: 4050, name: "Saga", start_year: "2012", publisher: { name: "Image" } } },
 	acquisition: { source: { wanted: false } },
 	...extra,
 });
@@ -62,21 +76,24 @@ describe("splitWantedVolume", () => {
 		]);
 	});
 
-	it("an owned doc is not deleted: only its wanted is removed, no want for the issue it is", () => {
-		const doc = legacy(
-			{ issues: [issue(1), issue(2)] },
-			{ rawFileDetails: { filePath: "/c/saga-1.cbz" }, sourcedMetadata: { comicvine: { id: 1 } } },
-		);
-		const plan = splitWantedVolume(doc);
-		expect(plan.delete).toEqual([]);
-		expect(plan.update).toEqual([{ filter: { _id: "L1" }, unset: { wanted: "" } }]);
-		expect(keys(plan.insert)).toEqual(["comicvine:4050:2"]);
+	it("issue wants are built like markWanted: raw issue in sourcedMetadata, canonical from it", () => {
+		const [w] = splitWantedVolume(legacy({ issues: [issue(1, "12")] })).insert;
+		expect(w.sourcedMetadata.comicvine).toMatchObject({
+			id: 1, api_detail_url: "x", image: [], cover_date: "2012-03-01", issue_number: "12",
+			volumeInformation: { id: 4050, name: "Saga", start_year: "2012", publisher: { name: "Image" } },
+		});
+		expect(w.canonicalMetadata.issueNumber.value).toBe("12");
+		expect(w.canonicalMetadata.series.value).toBe("Saga");
+		expect(w.canonicalMetadata.publisher.value).toBe("Image");
+		expect(w.canonicalMetadata.coverDate.value).toBe("2012-03-01");
 	});
 
-	it("a doc with a download record is kept, not deleted", () => {
-		const doc = legacy({ issues: [issue(1)] }, { acquisition: { source: {}, torrent: [{ infoHash: "h" }] } });
-		expect(splitWantedVolume(doc).update).toHaveLength(1);
-		expect(splitWantedVolume(doc).delete).toEqual([]);
+	it("an owned doc or one with downloads is left untouched: no wants recreated, not deleted", () => {
+		const empty = { insert: [], update: [], delete: [] };
+		const owned = legacy({ issues: [issue(1), issue(2)] }, { rawFileDetails: { filePath: "/c/saga-1.cbz" } });
+		const downloaded = legacy({ issues: [issue(1)] }, { acquisition: { source: {}, directconnect: { downloads: [{ name: "b" }] } } });
+		const torrent = legacy({ markEntireVolumeWanted: true }, { acquisition: { source: {}, torrent: [{ infoHash: "h" }] } });
+		for (const doc of [owned, downloaded, torrent]) expect(splitWantedVolume(doc)).toEqual(empty);
 	});
 
 	it("string ids become numbers; a null source means comicvine", () => {
@@ -143,6 +160,17 @@ describe("convertLocgPullListRow", () => {
 		expect(after.sourcedMetadata.locg.name).toBe("Saga #61");
 	});
 
+	it("skips scraper-era rows with neither url nor name", () => {
+		const row = pullRow({ sourcedMetadata: { locg: { publisher: "Image" } } });
+		expect(isPullListRow(row)).toBe(true);
+		expect(convertLocgPullListRow(row)).toBeNull();
+		expect(planMigration([row]).skipped).toEqual(["P1"]);
+	});
+
+	it("an owned row is not a pull-list row", () => {
+		expect(convertLocgPullListRow(pullRow({ rawFileDetails: { filePath: "/f" } }))).toBeNull();
+	});
+
 	it("skips rows without a LoCG URL, already converted rows, unflagged rows and volume wants", () => {
 		expect(convertLocgPullListRow(pullRow({ sourcedMetadata: { locg: { name: "x" } } }))).toBeNull();
 		expect(convertLocgPullListRow(pullRow({ wanted: { source: "locg" } }))).toBeNull();
@@ -172,11 +200,17 @@ describe("dedupe", () => {
 	it("never drops a doc with a file or download, and prefers keeping it", () => {
 		const owned = w("z", "2027-01-01", { rawFileDetails: { filePath: "/a" } });
 		expect(dedupe([w("a", "2026-01-01"), owned]).drop.map((d) => d._id)).toEqual(["a"]);
-		expect(dedupe([owned, { ...owned, _id: "y" }]).drop).toEqual([]);
+	});
+
+	it("an all-kept group drops nothing and is reported as a conflict", () => {
+		const owned = w("z", "2027-01-01", { rawFileDetails: { filePath: "/a" } });
+		const downloading = w("y", "2026-01-01", { acquisition: { torrent: [{ infoHash: "h" }] } });
+		expect(dedupe([owned, downloading])).toEqual({ drop: [], duplicateGroups: 1, conflicts: 1 });
+		expect(dedupe([owned, w("a", null)]).conflicts).toBe(0);
 	});
 
 	it("ignores keyless docs and singletons", () => {
-		expect(dedupe([{}, {}, w("a", null)])).toEqual({ drop: [], duplicateGroups: 0 });
+		expect(dedupe([{}, {}, w("a", null)])).toEqual({ drop: [], duplicateGroups: 0, conflicts: 0 });
 	});
 });
 
@@ -206,8 +240,9 @@ describe("helpers", () => {
 		expect(hasIndex([], LOCG_WANT_UNIQUE_INDEX)).toBe(false);
 	});
 
-	it("LEGACY_FIELDS are the two old wanted fields", () => {
+	it("LEGACY_FIELDS are the two old wanted fields; cleanup never touches legacy volume docs", () => {
 		expect(Object.keys(LEGACY_FIELDS)).toEqual(["wanted.issues", "wanted.markEntireVolumeWanted"]);
+		expect(LEGACY_CLEANUP_FILTER.$nor).toEqual([LEGACY_VOLUME_FILTER]);
 	});
 });
 
@@ -230,6 +265,9 @@ const applyPlan = (docs: any[], { insert, update, delete: del }: any) => {
 	});
 	return updated.filter((d) => !del.includes(d._id));
 };
+/** Test-only mirror of LEGACY_CLEANUP_FILTER + $unset LEGACY_FIELDS. */
+const applyCleanup = (docs: any[]) =>
+	docs.map((d) => (isLegacyVolume(d) ? d : Object.keys(LEGACY_FIELDS).reduce((acc, p) => unsetPath(acc, p.split(".")), d)));
 
 describe("planMigration", () => {
 	const existing = {
@@ -241,6 +279,7 @@ describe("planMigration", () => {
 		legacy({ markEntireVolumeWanted: true, issues: [issue(1), issue(2), issue(2)] }),
 		legacy({ issues: [issue(3)] }, { _id: "L2", rawFileDetails: { filePath: "/f" } }),
 		legacy({ volume: { id: "bad" } }, { _id: "L3" }),
+		legacy({ source: "mystery", markEntireVolumeWanted: true, issues: [issue(4)] }, { _id: "L4" }),
 		pullRow(),
 		pullRow({ _id: "P2", createdAt: "2026-02-01" }), // same LoCG comic, later: a duplicate
 		pullRow({ _id: "P3", sourcedMetadata: { locg: { name: "no url" } } }),
@@ -248,11 +287,12 @@ describe("planMigration", () => {
 	];
 
 	it("splits, converts and dedupes against existing wants and within the plan", () => {
-		const { plan, skipped, duplicateGroups, duplicatesRemoved } = planMigration(docs());
-		expect(keys(plan.insert)).toEqual(["comicvine:4050:", "comicvine:4050:2", "comicvine:4050:3"]);
-		expect(plan.update.map((u) => u.filter._id)).toEqual(["L2", "P1"]);
+		const { plan, kept, skipped, duplicateGroups, duplicatesRemoved } = planMigration(docs());
+		expect(keys(plan.insert)).toEqual(["comicvine:4050:", "comicvine:4050:2"]);
+		expect(plan.update.map((u) => u.filter._id)).toEqual(["P1"]);
 		expect(plan.delete).toEqual(["L1", "P2"]);
-		expect(skipped).toEqual(["L3", "P3"]);
+		expect(kept).toEqual(["L2"]);
+		expect(skipped).toEqual(["L3", "L4", "P3"]);
 		expect(duplicateGroups).toBe(3); // issue 1 vs existing, issue 2 twice, P1/P2
 		expect(duplicatesRemoved).toBe(3);
 	});
@@ -262,7 +302,20 @@ describe("planMigration", () => {
 		const again = planMigration(after);
 		expect(again.plan).toEqual({ insert: [], update: [], delete: [] });
 		expect(again.duplicateGroups).toBe(0);
-		expect(again.skipped).toEqual(["L3", "P3"]); // still reported, still untouched
+		expect(again.skipped).toEqual(["L3", "L4", "P3"]); // still reported, still untouched
+	});
+
+	it("after cleanup, skipped and kept docs keep their fields and the next plan is still empty", () => {
+		const after = applyCleanup(applyPlan(docs(), planMigration(docs()).plan));
+		const byId = (id: string) => after.find((d) => d._id === id);
+		expect(byId("L4").wanted.issues).toHaveLength(1);
+		expect(byId("L4").wanted.markEntireVolumeWanted).toBe(true);
+		expect(byId("L2").wanted.issues).toHaveLength(1);
+		expect(after.filter((d) => !isLegacyVolume(d) && d.wanted?.markEntireVolumeWanted !== undefined)).toEqual([]);
+		const again = planMigration(after);
+		expect(again.plan).toEqual({ insert: [], update: [], delete: [] });
+		expect(again.skipped).toEqual(["L3", "L4", "P3"]);
+		expect(again.kept).toEqual(["L2"]);
 	});
 
 	it("finishes a run that crashed after inserting (inserts dedupe against saved wants)", () => {
@@ -285,6 +338,19 @@ describe("summarize", () => {
 		expect(lines).toContain("insert: 1 (keys: comicvine:4050:1)");
 		expect(lines).toContain("delete: 1 (ids: L1)");
 		expect(lines).toContain("skipped (left untouched, check by hand): 0 (ids: -)");
+		expect(lines).toContain("kept, wants not recreated (file or download; check by hand): 0 (ids: -)");
 		expect(lines).not.toContain("Saga");
+		expect(lines).not.toContain("WARNING");
+	});
+
+	it("lists kept docs and warns about duplicate groups the unique index will reject", () => {
+		const owned = (_id: string) => ({
+			_id, rawFileDetails: { filePath: `/${_id}` }, acquisition: { source: { wanted: true } },
+			wanted: { source: "comicvine", volume: { id: 1 }, issue: { id: 2 } },
+		});
+		const kept = legacy({ issues: [issue(1)] }, { _id: "K1", rawFileDetails: { filePath: "/k" } });
+		const lines = summarize(planMigration([owned("A"), owned("B"), kept])).join("\n");
+		expect(lines).toContain("kept, wants not recreated (file or download; check by hand): 1 (ids: K1)");
+		expect(lines).toContain("WARNING: 1 duplicate groups kept (unique index will fail)");
 	});
 });

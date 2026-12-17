@@ -5,9 +5,13 @@
  *   MONGO_URI=... npx ts-node migrations/wanted-split.ts --apply    # writes
  *
  * Back up Mongo first. Idempotent: a second run plans nothing.
- * Uses the raw collection (no model): no Elasticsearch hooks, no ES env needed.
+ * Writes go to the raw collection, so no Elasticsearch hooks fire (reindex afterwards).
+ * The models are imported only for their defaults, so ELASTICSEARCH_PASSWORD must be set.
  */
 import mongoose from "mongoose";
+import Comic from "../models/comic.model";
+import UserPreferences from "../models/userpreferences.model";
+import { convertPreferences } from "../utils/metadata.resolution.utils";
 import { LOCG_WANT_UNIQUE_INDEX, WANTED_UNIQUE_INDEX } from "../utils/wanted.utils";
 import {
 	CANDIDATES_FILTER, hasIndex, LEGACY_CLEANUP_FILTER, LEGACY_FIELDS, planMigration, summarize, toUpdateDoc,
@@ -19,8 +23,15 @@ const PROJECTION = {
 	"sourcedMetadata.comicvine": 1, "sourcedMetadata.metron": 1, "sourcedMetadata.gcd": 1, "sourcedMetadata.locg": 1,
 };
 
+const RUN_ORDER = [
+	"Run order: 1. stop core  2. mongodump  3. --apply  4. run reindex-comics-es",
+	"  5. delete the logged deleted ids from the Elasticsearch index (ES keeps ghosts of deleted docs;",
+	"     the Wanted and Dashboard pages read wants from ES, so new wants show only after the reindex).",
+	"If createIndex fails with IndexOptionsConflict, drop that index by hand and re-run --apply.",
+];
+
 async function run(apply: boolean): Promise<number> {
-	console.log("BACKUP FIRST: take a mongodump of the comics collection before running with --apply.");
+	RUN_ORDER.forEach((line) => console.log(line));
 	const uri = process.env.MONGO_URI;
 	if (!uri) {
 		console.error("MONGO_URI is required.");
@@ -29,7 +40,9 @@ async function run(apply: boolean): Promise<number> {
 	await mongoose.connect(uri);
 	try {
 		const comics = mongoose.connection.collection("comics");
-		const result = planMigration(await comics.find(CANDIDATES_FILTER, { projection: PROJECTION }).toArray());
+		const prefs = (await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences(); // as markWanted
+		const docs = await comics.find(CANDIDATES_FILTER, { projection: PROJECTION }).toArray();
+		const result = planMigration(docs, convertPreferences(prefs));
 		summarize(result).forEach((line) => console.log(line));
 		if (!apply) {
 			const indexes = await comics.listIndexes().toArray();
@@ -39,9 +52,12 @@ async function run(apply: boolean): Promise<number> {
 		}
 		const { plan } = result;
 		const now = new Date();
-		if (plan.insert.length) await comics.insertMany(plan.insert.map((d) => ({ ...d, createdAt: now, updatedAt: now })));
+		// new Comic(d).toObject() fills the schema defaults; nothing is saved through the model.
+		const inserts = plan.insert.map((d) => ({ ...new Comic(d).toObject(), createdAt: now, updatedAt: now }));
+		if (inserts.length) await comics.insertMany(inserts);
 		for (const u of plan.update) await comics.updateOne(u.filter, toUpdateDoc(u));
 		if (plan.delete.length) await comics.deleteMany({ _id: { $in: plan.delete } });
+		plan.delete.forEach((id) => console.log(`deleted ${id}`)); // for the Elasticsearch cleanup
 		for (const { keys, options } of INDEXES) await comics.createIndex({ ...keys }, { ...options });
 		const indexes = await comics.listIndexes().toArray();
 		const missing = INDEXES.filter((s) => !hasIndex(indexes, s));

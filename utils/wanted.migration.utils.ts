@@ -3,7 +3,8 @@
  * touches Mongo. The plan is applied in order insert, update, delete, so a crash
  * part-way leaves data that the next run finishes (inserts dedupe against existing wants).
  */
-import { isOwned, validateWant, wantDoc, wantedKey } from "./wanted.utils";
+import { buildCanonicalMetadata, ResolutionPreferences } from "./metadata.resolution.utils";
+import { isOwned, validateWant, wantDoc, wantedKey, wantSourcedMetadata } from "./wanted.utils";
 
 export type Update = { filter: { _id: any }; set?: Record<string, any>; unset?: Record<string, ""> };
 export type Plan = { insert: any[]; update: Update[]; delete: any[] };
@@ -18,10 +19,15 @@ export const LEGACY_VOLUME_FILTER = {
 /** Everything the planner needs to see: legacy volume docs and every flagged want. */
 export const CANDIDATES_FILTER = { $or: [LEGACY_VOLUME_FILTER, { "acquisition.source.wanted": true }] };
 
-/** Removed from all docs after the unique indexes are verified (--apply only). */
+/**
+ * Removed after the unique indexes are verified (--apply only), from every doc that is
+ * no longer a legacy volume doc. Skipped and kept legacy docs keep them (else a later
+ * run would see an empty want and delete it).
+ */
 export const LEGACY_FIELDS = { "wanted.issues": "", "wanted.markEntireVolumeWanted": "" } as const;
 export const LEGACY_CLEANUP_FILTER = {
 	$or: Object.keys(LEGACY_FIELDS).map((path) => ({ [path]: { $exists: true } })),
+	$nor: [LEGACY_VOLUME_FILTER],
 };
 
 /** Legacy wants were picked as issues by the user on the Search page. */
@@ -34,41 +40,56 @@ export const toId = (v: any): number | null =>
 export const isLegacyVolume = (doc: any) =>
 	doc?.wanted?.volume?.id != null && doc?.acquisition?.source?.wanted !== true;
 
-/** A record holding a file or a download is cleaned, never deleted. */
+/** A record holding a file or a download is never deleted. */
 export const mustKeep = (doc: any) =>
 	isOwned(doc) ||
 	doc?.acquisition?.directconnect?.downloads?.length > 0 ||
 	doc?.acquisition?.torrent?.length > 0;
 
+/** A legacy issue entry in ComicVine's field names, so buildCanonicalMetadata reads it like a search hit. */
+export const legacyIssueRaw = (entry: any, volume: any) => ({
+	id: entry.id,
+	api_detail_url: entry.url,
+	image: entry.image,
+	cover_date: entry.coverDate,
+	issue_number: entry.issueNumber,
+	volumeInformation: { id: volume.id, name: volume.name, start_year: volume.start_year, publisher: volume.publisher },
+});
+
+/** The want doc markWanted would create for this input (canonical built from the raw). */
+const buildWant = (input: any, prefs: ResolutionPreferences) => {
+	const want = validateWant(input);
+	return wantDoc(want, buildCanonicalMetadata(wantSourcedMetadata(want), prefs));
+};
+
 /**
  * One legacy volume doc -> one series want (if the whole volume was wanted) plus one
- * issue want per listed issue. The old doc is deleted, or, if it must be kept, only its
- * `wanted` is removed (file, sourcedMetadata and downloads stay). An owned doc gets no
- * want for the issue it already is. Unusable ids leave the doc untouched (empty plan).
+ * issue want per listed issue; the old doc is deleted. Docs that must be kept (file or
+ * download) and docs with unusable ids are left untouched (empty plan): planMigration
+ * reports them for the owner.
  */
-export const splitWantedVolume = (doc: any): Plan => {
+export const splitWantedVolume = (doc: any, prefs: ResolutionPreferences): Plan => {
 	const plan = emptyPlan();
-	if (!isLegacyVolume(doc)) return plan;
+	if (!isLegacyVolume(doc) || mustKeep(doc)) return plan;
 	const { source, volume, issues, markEntireVolumeWanted } = doc.wanted;
 	const src = source ?? "comicvine"; // the old Search page only wrote ComicVine wants
 	const vol = { ...volume, id: toId(volume.id) };
+	const volumeData = { ...doc.sourcedMetadata?.[src], ...vol }; // the old doc's sourced data describes the volume
 	const listed = (issues ?? []).map((i: any) => ({ ...i, id: toId(i?.id) }));
 	if (vol.id == null || listed.some((i: any) => i.id == null)) return plan;
-	const ownedId = isOwned(doc) ? toId(doc.sourcedMetadata?.[src]?.id) : null;
 	try {
 		if (markEntireVolumeWanted) {
-			const raw = doc.sourcedMetadata?.[src]; // the old doc's sourced data describes the volume
-			plan.insert.push(wantDoc(validateWant({ source: src, kind: "series", volume: vol, raw })));
+			plan.insert.push(buildWant({ source: src, kind: "series", volume: vol, raw: doc.sourcedMetadata?.[src] }, prefs));
 		}
-		for (const issue of listed.filter((i: any) => i.id !== ownedId)) {
-			const want = validateWant({ source: src, kind: "issue", volume: vol, issue });
-			plan.insert.push(wantDoc(want, { format: ISSUE_FORMAT }));
+		for (const issue of listed) {
+			const w = buildWant({ source: src, kind: "issue", volume: vol, issue, raw: legacyIssueRaw(issue, volumeData) }, prefs);
+			w.canonicalMetadata.format ??= ISSUE_FORMAT;
+			plan.insert.push(w);
 		}
 	} catch {
 		return emptyPlan(); // e.g. an unknown source: leave the doc for the owner
 	}
-	if (mustKeep(doc)) plan.update.push({ filter: { _id: doc._id }, unset: { wanted: "" } });
-	else plan.delete.push(doc._id);
+	plan.delete.push(doc._id);
 	return plan;
 };
 
@@ -79,7 +100,7 @@ export const locgIdFromUrl = (url: any): string | null =>
 
 /** Pull-list "Want" rows: flagged, but no wanted.* and no dedupe id. */
 export const isPullListRow = (doc: any) =>
-	doc?.acquisition?.source?.wanted === true && !doc?.wanted?.source && doc?.wanted?.volume?.id == null &&
+	doc?.acquisition?.source?.wanted === true && !isOwned(doc) && !doc?.wanted?.source && doc?.wanted?.volume?.id == null &&
 	!doc?.sourcedMetadata?.locg?.id;
 
 /**
@@ -128,7 +149,8 @@ export const dedupe = (docs: any[]) => {
 	}
 	const dups = [...groups.values()].filter((g) => g.length > 1);
 	const drop = dups.flatMap((g) => [...g].sort(byRank).slice(1)).filter((d) => !mustKeep(d));
-	return { drop, duplicateGroups: dups.length };
+	const conflicts = dups.filter((g) => g.filter((d) => !drop.includes(d)).length > 1).length;
+	return { drop, duplicateGroups: dups.length, conflicts };
 };
 
 /** Apply a dotted-path $set to a plain object without mutating it. */
@@ -154,8 +176,8 @@ export const hasIndex = (indexes: any[], spec: IndexSpec) =>
 	);
 
 /** split, convert, then dedupe the result (existing wants plus planned inserts). */
-export const planMigration = (docs: any[]) => {
-	const splits = docs.map(splitWantedVolume);
+export const planMigration = (docs: any[], prefs: ResolutionPreferences) => {
+	const splits = docs.map((d) => splitWantedVolume(d, prefs));
 	const conversions = docs.map(convertLocgPullListRow).filter(Boolean) as Update[];
 	const converted = new Map(conversions.map((u) => [String(u.filter._id), u.set]));
 	const removed = new Set(splits.flatMap((p) => p.delete).map(String));
@@ -163,24 +185,25 @@ export const planMigration = (docs: any[]) => {
 		.filter((d) => d.acquisition?.source?.wanted === true && !removed.has(String(d._id)))
 		.map((d) => applySet(d, converted.get(String(d._id))));
 	const inserts = splits.flatMap((p) => p.insert);
-	const { drop, duplicateGroups } = dedupe([...existing, ...inserts]);
+	const { drop, duplicateGroups, conflicts } = dedupe([...existing, ...inserts]);
 	const dropSaved = drop.filter((d) => d._id != null);
 	const dropIds = new Set(dropSaved.map((d) => String(d._id)));
 	const plan: Plan = {
 		insert: inserts.filter((d) => !drop.includes(d)),
-		update: [...splits.flatMap((p) => p.update), ...conversions].filter((u) => !dropIds.has(String(u.filter._id))),
+		update: conversions.filter((u) => !dropIds.has(String(u.filter._id))),
 		delete: [...splits.flatMap((p) => p.delete), ...dropSaved.map((d) => d._id)],
 	};
+	const kept = docs.filter((d) => isLegacyVolume(d) && mustKeep(d)).map((d) => d._id);
 	const skipped = docs
-		.filter((d, i) => (isLegacyVolume(d) && !splits[i].delete.length && !splits[i].update.length) ||
+		.filter((d, i) => (isLegacyVolume(d) && !mustKeep(d) && !splits[i].delete.length) ||
 			(isPullListRow(d) && !converted.has(String(d._id))))
 		.map((d) => d._id);
-	return { plan, skipped, duplicateGroups, duplicatesRemoved: drop.length };
+	return { plan, kept, skipped, duplicateGroups, conflicts, duplicatesRemoved: drop.length };
 };
 
 /** Counts and a few ids/keys for the console: never document bodies. */
 export const summarize = (result: ReturnType<typeof planMigration>, sample = 5) => {
-	const { plan, skipped, duplicateGroups, duplicatesRemoved } = result;
+	const { plan, kept, skipped, duplicateGroups, conflicts, duplicatesRemoved } = result;
 	const ids = (xs: any[]) => xs.slice(0, sample).map(String).join(", ") || "-";
 	return [
 		`insert: ${plan.insert.length} (keys: ${ids(plan.insert.map(wantedKey))})`,
@@ -188,5 +211,7 @@ export const summarize = (result: ReturnType<typeof planMigration>, sample = 5) 
 		`delete: ${plan.delete.length} (ids: ${ids(plan.delete)})`,
 		`duplicates: ${duplicateGroups} groups, ${duplicatesRemoved} removed`,
 		`skipped (left untouched, check by hand): ${skipped.length} (ids: ${ids(skipped)})`,
+		`kept, wants not recreated (file or download; check by hand): ${kept.length} (ids: ${ids(kept)})`,
+		...(conflicts ? [`WARNING: ${conflicts} duplicate groups kept (unique index will fail)`] : []),
 	];
 };
