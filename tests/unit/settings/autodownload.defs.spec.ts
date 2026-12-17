@@ -9,6 +9,9 @@ describe("autodownload settings defs", () => {
 		expect(enabled).toMatchObject({ type: "boolean", default: false, apply: "live" });
 		expect(minScore).toMatchObject({ type: "number", default: 80, min: 0, max: 100, apply: "live" });
 	});
+	it("minScore help says a candidate with no year is never auto-downloaded", () => {
+		expect(minScore.help).toMatch(/no year in the title are never downloaded automatically/);
+	});
 	it("shares the Auto-download group", () => {
 		expect(enabled.group).toBe("Acquisition/Auto-download");
 		expect(minScore.group).toBe("Acquisition/Auto-download");

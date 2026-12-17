@@ -68,7 +68,7 @@ export const acquisitionDefs: ISettingDef[] = [
 		key: "acquisition.autodownload.minScore",
 		group: "Acquisition/Auto-download",
 		label: "Minimum match score",
-		help: "Candidates below this score are listed for manual pick.",
+		help: "Candidates below this score are listed for manual pick. Candidates with no year in the title are never downloaded automatically.",
 		type: "number",
 		default: 80,
 		min: 0,
