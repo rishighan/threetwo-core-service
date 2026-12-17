@@ -1,5 +1,5 @@
 import { expandSeries, planSeriesExpansion, seriesState, seriesStateFor, validateExpansion } from "../../utils/series.utils";
-import { wantDoc, validateWant } from "../../utils/wanted.utils";
+import { REINDEX, wantDoc, validateWant } from "../../utils/wanted.utils";
 
 /** In-memory model for the filter shapes used here: dotted equality (null = missing), $or, $in, $type string. */
 const memoryModel = (docs: any[]) => {
@@ -11,16 +11,29 @@ const memoryModel = (docs: any[]) => {
 	const match = (d: any, f: any): boolean =>
 		Object.entries(f).every(([k, c]: [string, any]) => (k === "$or" ? c.some((g: any) => match(d, g)) : test(get(d, k), c)));
 	const create = jest.fn(async (doc: any) => docs.push(doc));
+	// $set on a copy of the first match, so shared fixtures are never mutated.
+	const findOneAndUpdate = jest.fn(async (f: any, u: any) => {
+		const i = docs.findIndex((d) => match(d, f));
+		if (i < 0) return null;
+		docs[i] = structuredClone(docs[i]);
+		for (const [path, v] of Object.entries(u.$set)) {
+			const keys = path.split(".");
+			const parent = keys.slice(0, -1).reduce((o, k) => (o[k] ??= {}), docs[i]);
+			parent[keys[keys.length - 1]] = v;
+		}
+		return docs[i];
+	});
 	return {
 		docs,
 		create,
+		findOneAndUpdate,
 		findOne: (f: any) => ({ lean: async () => docs.find((d) => match(d, f)) ?? null }),
 		find: (f: any) => ({ lean: async () => docs.filter((d) => match(d, f)) }),
 	};
 };
 
 const volume = { id: 4050, name: "Saga", url: "u", image: "i" };
-const seriesWant = wantDoc(validateWant({ source: "comicvine", kind: "series", volume }));
+const seriesWant = { _id: "s1", ...wantDoc(validateWant({ source: "comicvine", kind: "series", volume })) };
 const issues = [1, 2, 3].map((n) => ({ id: 100 + n, issueNumber: String(n), coverDate: `2012-0${n}-01` }));
 const issueDoc = (id: number, extra: any = {}) => ({
 	...wantDoc(validateWant({ source: "comicvine", kind: "issue", volume, issue: { id, issueNumber: "x" } })),
@@ -83,6 +96,8 @@ describe("expandSeries", () => {
 			ok: true, state: "expanded", created: 2, skipped: 0, owned: 1, deferred: 0,
 		});
 		expect(m.docs.filter((d) => d.wanted?.issue).map((d) => d.wanted.issue.id)).toEqual([101, 103]);
+		expect(m.docs[0].wanted.volumeIssueIds).toEqual([101, 102, 103]);
+		expect(m.findOneAndUpdate).toHaveBeenCalledWith({ _id: "s1" }, expect.anything(), REINDEX);
 		expect(m.docs[2]).toMatchObject({
 			acquisition: { source: { wanted: true } },
 			canonicalMetadata: { title: { value: "t" }, format: { value: "issue", provenance: { source: "manual" }, userOverride: false } },
@@ -109,24 +124,51 @@ describe("expandSeries", () => {
 });
 
 describe("seriesState", () => {
-	const wanted = (download: any = null) => ({ acquisition: { source: { wanted: true } }, wanted: { download } });
-	it("counts owned, downloading and missing issues", () => {
-		const docs = [owned(1), wanted(), wanted({ kind: "torrent", id: "h" }), wanted({ kind: "dc++", id: "1", error: "x" })];
-		expect(seriesState(docs)).toEqual({ total: 4, owned: 1, wanted: 3, downloading: 1, missing: 2, complete: false });
+	const wanted = (id: number, download: any = null) => ({ ...issueDoc(id), wanted: { ...issueDoc(id).wanted, download } });
+	const byId = (d: any) => d.wanted?.issue?.id ?? d.sourcedMetadata?.comicvine?.id;
+	const docs = [owned(1), wanted(2), wanted(3, { kind: "torrent", id: "h" }), wanted(4, { kind: "dc++", id: "1", error: "x" })];
+
+	it("counts owned, downloading and missing issues; complete is unknown without the volume's issue ids", () => {
+		expect(seriesState(docs, byId)).toEqual({
+			total: 4, owned: 1, wanted: 3, downloading: 1, missing: 2, notWanted: 0, complete: null,
+		});
 	});
 
-	it("is complete only when every issue is owned", () => {
-		expect(seriesState([owned(1), owned(2)]).complete).toBe(true);
-		expect(seriesState([]).complete).toBe(false);
+	it("with the volume's issue ids: issues with no record are notWanted, an owned record wins over a want", () => {
+		const s = seriesState([...docs, owned(2)], byId, [1, 2, 3, 4, 5]);
+		expect(s).toEqual({ total: 5, owned: 2, wanted: 2, downloading: 1, missing: 1, notWanted: 1, complete: false });
+	});
+
+	it("is complete only when the volume's issue ids are known and all are owned", () => {
+		expect(seriesState([owned(1), owned(2)], byId, [1, 2]).complete).toBe(true);
+		expect(seriesState([owned(1), owned(2)], byId).complete).toBeNull();
+		expect(seriesState([], byId, []).complete).toBe(false);
 	});
 });
 
 describe("seriesStateFor", () => {
-	it("counts the volume's issue records only: not the series itself, another volume or another source", async () => {
+	it("before an expansion: the volume's issue records only, complete unknown", async () => {
 		const imported = issueDoc(102, { acquisition: { source: { wanted: false } }, rawFileDetails: { filePath: "/c/a.cbz" } });
 		const other = wantDoc(validateWant({ source: "metron", kind: "issue", volume, issue: { id: 1 } }));
 		const m = memoryModel([seriesWant, issueDoc(101), imported, other, owned(103)]);
-		expect(await seriesStateFor(m, "comicvine", 4050)).toEqual({ total: 2, owned: 1, wanted: 1, downloading: 0, missing: 1, complete: false });
-		expect(await seriesStateFor(m, "comicvine", 1)).toMatchObject({ total: 0, complete: false });
+		expect(await seriesStateFor(m, "comicvine", 4050)).toEqual({
+			total: 2, owned: 1, wanted: 1, downloading: 0, missing: 1, notWanted: 0, complete: null,
+		});
+		expect(await seriesStateFor(m, "comicvine", 1)).toMatchObject({ total: 0, complete: null });
+	});
+
+	it("after an expansion: counts plain imports already owned and issues deferred by the cap", async () => {
+		const m = memoryModel([seriesWant, owned(102)]);
+		const input = validateExpansion({ source: "comicvine", volume: { id: 4050 }, issues });
+		await expandSeries(m, input, () => ({}), 1);
+		expect(await seriesStateFor(m, "comicvine", 4050)).toEqual({
+			total: 3, owned: 1, wanted: 1, downloading: 0, missing: 1, notWanted: 1, complete: false,
+		});
+	});
+
+	it("is complete once every issue of the volume is owned, imported or plain", async () => {
+		const m = memoryModel([seriesWant, owned(101), owned(102), issueDoc(103, { rawFileDetails: { filePath: "/c/c.cbz" } })]);
+		await expandSeries(m, validateExpansion({ source: "comicvine", volume: { id: 4050 }, issues }), () => ({}));
+		expect(await seriesStateFor(m, "comicvine", 4050)).toMatchObject({ total: 3, owned: 3, complete: true });
 	});
 });

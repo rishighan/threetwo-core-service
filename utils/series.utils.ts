@@ -1,4 +1,4 @@
-import { isOwned, placeWant, validateWant, wantFilter } from "./wanted.utils";
+import { REINDEX, isOwned, placeWant, validateWant, wantFilter } from "./wanted.utils";
 import type { Want } from "./wanted.utils";
 
 /** Most issue wants one series creates per run; the rest follow on the next runs. */
@@ -34,6 +34,16 @@ const issueWant = (seriesWant: any, issue: VolumeIssue): Want | null => {
 	}
 };
 
+const inVolume = (source: string, volumeId: number) => (d: any) =>
+	d?.wanted?.source === source && d.wanted?.volume?.id === volumeId;
+
+/**
+ * The issue a record of this volume stands for: a want by its wanted issue id (the series record
+ * itself has none), any other owned record by its source id, as ownedFilter matches it.
+ */
+const issueIdIn = (source: string, volumeId: number) => (d: any) =>
+	inVolume(source, volumeId)(d) ? d.wanted?.issue?.id : d.sourcedMetadata?.[source]?.id;
+
 /**
  * Which issues of a wanted series become new issue wants. `existing` holds the records of this
  * volume (wants and owned imports, see existingFilter). An issue already wanted is skipped, an owned
@@ -45,13 +55,10 @@ export const planSeriesExpansion = (
 	cap = MAX_EXPANSION
 ) => {
 	const { source, volume } = seriesWant.wanted;
-	const inVolume = (d: any) => d.wanted?.source === source && d.wanted?.volume?.id === volume.id;
-	// A record of this volume is keyed by its wanted issue id (the series record itself has none);
-	// any other owned record by its source id, as ownedFilter matches it.
-	const issueId = (d: any) => (inVolume(d) ? d.wanted?.issue?.id : d.sourcedMetadata?.[source]?.id);
+	const issueId = issueIdIn(source, volume.id);
 	const ids = (docs: any[]) => new Set(docs.map(issueId).filter((v) => v != null).map(Number));
 	const owned = ids(existing.filter(isOwned));
-	const wanted = ids(existing.filter(inVolume));
+	const wanted = ids(existing.filter(inVolume(source, volume.id)));
 	const plan = { create: [] as Want[], owned: 0, skipped: 0, deferred: 0 };
 	const seen = new Set<number>();
 	for (const want of volumeIssues.map((i) => issueWant(seriesWant, i))) {
@@ -89,7 +96,9 @@ export const expandSeries = async (
 		.findOne({ ...wantFilter(series), "acquisition.source.wanted": true, "canonicalMetadata.format.value": "series" })
 		.lean();
 	if (!seriesWant) return { ok: true, state: "not-wanted", created: 0, skipped: 0, owned: 0, deferred: 0 };
-	const issueIds = issues.map((i) => Number(i?.id)).filter(Number.isFinite);
+	const issueIds = [...new Set(issues.map((i) => Number(i?.id)).filter(Number.isFinite))];
+	// Recorded so wantedSeriesState can count issues not wanted yet and owned imports.
+	await model.findOneAndUpdate({ _id: seriesWant._id }, { $set: { "wanted.volumeIssueIds": issueIds } }, REINDEX);
 	const existing = await model.find(existingFilter(series, issueIds)).lean();
 	const plan = planSeriesExpansion({ seriesWant, volumeIssues: issues, existing }, cap);
 	const counts = { created: 0, skipped: plan.skipped, owned: plan.owned };
@@ -102,26 +111,44 @@ export const expandSeries = async (
 };
 
 /**
- * Derived state of a series from its issue records (wanted.volume.id equal to the series'):
- * owned (file imported), wanted (still wanted, no file), of which downloading (a download recorded
- * without an error) and missing (nothing in flight). complete: at least one issue and all owned.
+ * Derived state of a series, one entry per issue (an owned record wins over a want of the same
+ * issue): owned (file imported), wanted (still wanted, no file), of which downloading (a download
+ * recorded without an error) and missing (nothing in flight), and notWanted (an issue of the
+ * volume with no record yet, e.g. deferred by the expansion cap). With the volume's issue ids
+ * known, total is their count and complete says whether all are owned; unknown, total counts the
+ * records and complete is null.
  */
-export const seriesState = (issueWants: any[]) => {
-	const s = { total: issueWants.length, owned: 0, wanted: 0, downloading: 0, missing: 0, complete: false };
-	for (const d of issueWants) {
+export const seriesState = (records: any[], issueIdOf: (d: any) => unknown, volumeIssueIds?: number[]) => {
+	const byIssue = new Map<number, any>();
+	for (const d of records) {
+		const id = issueIdOf(d);
+		if (id != null && (!byIssue.has(Number(id)) || isOwned(d))) byIssue.set(Number(id), d);
+	}
+	const ids = volumeIssueIds ?? [...byIssue.keys()];
+	const s = { total: ids.length, owned: 0, wanted: 0, downloading: 0, missing: 0, notWanted: 0, complete: null as boolean | null };
+	for (const d of ids.map((id) => byIssue.get(id))) {
 		if (isOwned(d)) s.owned += 1;
 		else if (d?.acquisition?.source?.wanted) {
 			s.wanted += 1;
 			if (d.wanted?.download && !d.wanted.download.error) s.downloading += 1;
 			else s.missing += 1;
-		}
+		} else s.notWanted += 1;
 	}
-	s.complete = s.total > 0 && s.owned === s.total;
+	if (volumeIssueIds) s.complete = s.total > 0 && s.owned === s.total;
 	return s;
 };
 
-/** seriesState of a wanted series, from the issue records of its volume (issue wants and the imports they became). */
-export const seriesStateFor = async (model: any, source: string, volumeId: number) =>
-	seriesState(
-		await model.find({ "wanted.source": source, "wanted.volume.id": volumeId, "wanted.issue.id": { $type: "number" } }).lean()
-	);
+/**
+ * seriesState of a wanted series. Once expandSeries has recorded the volume's issue ids, it reads the
+ * same records expansion compares against (existingFilter: this volume's wants and owned imports of
+ * its issues); before that, only the volume's issue records.
+ */
+export const seriesStateFor = async (model: any, source: string, volumeId: number) => {
+	const series = validateWant({ source, kind: "series", volume: { id: volumeId } });
+	const seriesWant = await model.findOne(wantFilter(series)).lean();
+	const ids: number[] | undefined = seriesWant?.wanted?.volumeIssueIds ?? undefined;
+	const records = await model
+		.find(ids ? existingFilter(series, ids) : { "wanted.source": source, "wanted.volume.id": volumeId, "wanted.issue.id": { $type: "number" } })
+		.lean();
+	return seriesState(records, issueIdIn(series.source, series.volume.id), ids);
+};

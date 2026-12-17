@@ -568,6 +568,9 @@ const wantedSchema = mongoose.Schema(
 			},
 			default: null,
 		},
+		// Series want only: the source's issue ids of the volume, recorded by expandSeries.
+		// wantedSeriesState counts against it; unset (not []) until the first expansion.
+		volumeIssueIds: { type: [Number], default: undefined },
 		issues: {
 			type: [
 				{

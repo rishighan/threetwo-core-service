@@ -420,14 +420,17 @@ export const typeDefs = gql`
 
 	type SearchResult { hits: [SearchResultHit!]!, status: [SearchSourceStatus!]! }
 
-	# owned: file imported; wanted = downloading + missing; complete: every issue record owned.
+	# owned: file imported; wanted = downloading + missing; total = owned + wanted + notWanted.
 	type WantedSeriesState {
 		total: Int!
 		owned: Int!
 		wanted: Int!
 		downloading: Int!
 		missing: Int!
-		complete: Boolean!
+		# Issues of the volume with no record yet (e.g. deferred by the expansion cap).
+		notWanted: Int!
+		# Null (unknown) until the series has been expanded and its issue list is known.
+		complete: Boolean
 	}
 
 	type Query {
