@@ -395,7 +395,7 @@ export const typeDefs = gql`
 	type SearchHitVolume { id: Int!, name: String }
 
 	# raw is the source record: pass raw[source] to library.markWanted
-	type SearchHit {
+	type SearchResultHit {
 		source: String!
 		kind: String!
 		ids: JSON!
@@ -418,7 +418,7 @@ export const typeDefs = gql`
 
 	type SearchSourceStatus { source: String!, state: String! }
 
-	type SearchResult { hits: [SearchHit!]!, status: [SearchSourceStatus!]! }
+	type SearchResult { hits: [SearchResultHit!]!, status: [SearchSourceStatus!]! }
 
 	type Query {
 		# Search the metadata sources; each hit says if you own or want it.
