@@ -97,7 +97,6 @@ export const wantDoc = (w: Want, canonical: any = {}) => {
 			source: w.source,
 			volume: w.volume,
 			issue: w.issue,
-			markEntireVolumeWanted: w.kind === "series",
 		},
 		acquisition: { source: { wanted: true } },
 		sourcedMetadata: wantSourcedMetadata(w),

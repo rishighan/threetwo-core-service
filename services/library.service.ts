@@ -60,7 +60,7 @@ const through2 = require("through2");
 import klaw from "klaw";
 import path from "path";
 import { COMICS_DIRECTORY, USERDATA_DIRECTORY } from "../constants/directories";
-import { safePaginationOptions, safePredicate } from "../utils/query.utils";
+import { safePaginationOptions, safePredicate, wantedQuery } from "../utils/query.utils";
 import { resolveInside } from "../utils/path.utils";
 import AirDCPPSocket from "../shared/airdcpp.socket";
 import { resolveAirDCPPHost } from "../utils/airdcpp.host";
@@ -1039,31 +1039,15 @@ export default class ImportService extends Service {
 				},
 
 				/**
-				 * Returns every comic marked as "wanted" — either the whole
-				 * volume is wanted (`wanted.markEntireVolumeWanted`) or at
-				 * least one specific issue is wanted (`wanted.issues`
-				 * non-empty).
+				 * Returns comics flagged wanted (`acquisition.source.wanted`), one page
+				 * per call: `{ skip, limit }` or `{ page, limit }` (1-based). Sorted by
+				 * _id so pages are stable. limit defaults to 100, capped at 500.
 				 */
 				getComicsMarkedAsWanted: {
-
 					rest: "GET /getComicsMarkedAsWanted",
-					handler: async (ctx: Context<{}>) => {
-						try {
-							// Query to find comics where 'markEntireVolumeAsWanted' is true or 'issues' array is not empty
-							const wantedComics = await Comic.find({
-								wanted: { $exists: true },
-								$or: [
-									{ "wanted.markEntireVolumeWanted": true },
-									{ "wanted.issues": { $not: { $size: 0 } } },
-								],
-							});
-
-							console.log(wantedComics); // Output the found comics
-							return wantedComics;
-						} catch (error) {
-							console.error("Error finding comics:", error);
-							throw error;
-						}
+					handler: async (ctx: Context<{ skip?: number; page?: number; limit?: number }>) => {
+						const { filter, skip, limit } = wantedQuery(ctx.params);
+						return Comic.find(filter).sort({ _id: 1 }).skip(skip).limit(limit);
 					},
 				},
 

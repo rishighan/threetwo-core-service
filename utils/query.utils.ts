@@ -57,3 +57,22 @@ export const msearchBody = (pairs: unknown[]): string =>
 			`${JSON.stringify({ index: COMICS_INDEX, search_type: "dfs_query_then_fetch" })}\n${JSON.stringify({ query: body?.query })}\n`
 		)
 		.join("");
+
+export const WANTED_FLAG = "acquisition.source.wanted";
+export const DEFAULT_WANTED_LIMIT = 100;
+export const MAX_WANTED_LIMIT = 500;
+
+const toInt = (v: unknown, fallback: number, min: number) => {
+	const n = Math.trunc(Number(v));
+	return Number.isFinite(n) ? Math.max(n, min) : fallback;
+};
+
+/** Mongo filter and paging for wanted records. Accepts skip, or page (1-based) like the autodownload caller. */
+export const wantedQuery = ({ skip, page, limit }: { skip?: unknown; page?: unknown; limit?: unknown } = {}) => {
+	const lim = Math.min(toInt(limit, DEFAULT_WANTED_LIMIT, 1), MAX_WANTED_LIMIT);
+	const offset = skip !== undefined ? toInt(skip, 0, 0) : (toInt(page, 1, 1) - 1) * lim;
+	return { filter: { [WANTED_FLAG]: true }, skip: offset, limit: lim };
+};
+
+/** Elasticsearch query for wanted records: the single flag. */
+export const wantedEsQuery = () => ({ term: { [WANTED_FLAG]: true } });

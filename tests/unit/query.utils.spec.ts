@@ -6,6 +6,8 @@ import {
 	msearchBody,
 	safePaginationOptions,
 	safePredicate,
+	wantedEsQuery,
+	wantedQuery,
 } from "../../utils/query.utils";
 
 describe("containsInsensitive", () => {
@@ -98,5 +100,30 @@ describe("msearchBody", () => {
 			[{ index: "comics" }, { query: { term: { b: 2 } } }],
 		]);
 		expect(body.trim().split("\n")).toHaveLength(4);
+	});
+});
+
+describe("wantedQuery", () => {
+	it("filters on the single flag with default paging", () => {
+		expect(wantedQuery()).toEqual({ filter: { "acquisition.source.wanted": true }, skip: 0, limit: 100 });
+	});
+	it("uses skip when given", () => {
+		expect(wantedQuery({ skip: 40, limit: 20 })).toMatchObject({ skip: 40, limit: 20 });
+	});
+	it("turns page (1-based, as autodownload sends) into skip, so pages advance", () => {
+		expect(wantedQuery({ page: 1, limit: 100 }).skip).toBe(0);
+		expect(wantedQuery({ page: 3, limit: 100 }).skip).toBe(200);
+	});
+	it("caps limit and rejects junk", () => {
+		expect(wantedQuery({ limit: 99999 }).limit).toBe(500);
+		expect(wantedQuery({ limit: -5 }).limit).toBe(1);
+		expect(wantedQuery({ skip: -1, limit: "x" })).toMatchObject({ skip: 0, limit: 100 });
+		expect(wantedQuery({ page: 0 }).skip).toBe(0);
+	});
+});
+
+describe("wantedEsQuery", () => {
+	it("is a term on the flag", () => {
+		expect(wantedEsQuery()).toEqual({ term: { "acquisition.source.wanted": true } });
 	});
 });

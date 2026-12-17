@@ -11,6 +11,7 @@ import { DbMixin } from "../mixins/db.mixin";
 import Comic from "../models/comic.model";
 import { isEmpty, isNil, isUndefined, map, result } from "lodash";
 import { eSClient } from "../models/comic.model";
+import { wantedEsQuery } from "../utils/query.utils";
 import { buildSearchSort } from "../utils/search.utils";
 import { COMICS_INDEX, esPage, msearchBody } from "../utils/query.utils";
 const s = eSClient.helpers.msearch();
@@ -94,23 +95,7 @@ export default class SettingsService extends Service {
 									});
 									break;
 								case "wanted":
-									Object.assign(eSQuery, {
-										bool: {
-											should: [
-												{
-													exists: {
-														field: "wanted.issues",
-													},
-												},
-												{
-													exists: {
-														field: "wanted.volume",
-													},
-												},
-											],
-											minimum_should_match: 1,
-										},
-									});
+									Object.assign(eSQuery, wantedEsQuery());
 									break;
 								case "volumes":
 									Object.assign(eSQuery, {

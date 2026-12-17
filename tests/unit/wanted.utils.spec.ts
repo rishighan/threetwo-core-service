@@ -127,7 +127,7 @@ describe("wantDoc and wantFilter", () => {
 	it.each(["series", "arc"])("locks format %s with userOverride and has no issue", (kind) => {
 		const doc = wantDoc(validateWant(req({ kind, issue: undefined })), canonical);
 		expect(doc.wanted.issue).toBeNull();
-		expect(doc.wanted.markEntireVolumeWanted).toBe(kind === "series");
+		expect(doc.wanted).not.toHaveProperty("markEntireVolumeWanted");
 		expect(doc.canonicalMetadata.format).toMatchObject({ value: kind, userOverride: true });
 	});
 
@@ -235,7 +235,7 @@ describe("placeWant owned lookup", () => {
 	it("creates a series want and a LoCG want (id kept in sourcedMetadata)", async () => {
 		const m = store([]);
 		await placeWant(m, validateWant(req({ kind: "series" })), {});
-		expect(m.create.mock.calls[0][0].wanted.markEntireVolumeWanted).toBe(true);
+		expect(m.create.mock.calls[0][0].wanted).not.toHaveProperty("markEntireVolumeWanted");
 		const locg = validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 }, raw: { title: "X" } });
 		expect(wantSourcedMetadata(locg)).toEqual({ locg: { title: "X", id: "5" } });
 		await placeWant(m, locg, {});
