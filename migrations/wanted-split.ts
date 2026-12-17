@@ -7,11 +7,9 @@
  * Back up Mongo first. Idempotent: a second run plans nothing.
  * Writes go to the raw collection, so no Elasticsearch hooks fire (reindex afterwards).
  * The models are imported only for their defaults, so ELASTICSEARCH_PASSWORD must be set.
+ * They are loaded lazily in run(), so a missing variable gives a clear message, not a stack trace.
  */
 import mongoose from "mongoose";
-import Comic from "../models/comic.model";
-import UserPreferences from "../models/userpreferences.model";
-import { convertPreferences } from "../utils/metadata.resolution.utils";
 import { LOCG_WANT_UNIQUE_INDEX, WANTED_UNIQUE_INDEX } from "../utils/wanted.utils";
 import {
 	CANDIDATES_FILTER, hasIndex, LEGACY_CLEANUP_FILTER, LEGACY_FIELDS, planMigration, summarize, toUpdateDoc,
@@ -30,6 +28,21 @@ const RUN_ORDER = [
 	"If createIndex fails with IndexOptionsConflict, drop that index by hand and re-run --apply.",
 ];
 
+/** Load the models and preference converter, which need the Elasticsearch environment. */
+async function loadModels() {
+	if (!process.env.ELASTICSEARCH_PASSWORD) throw new Error("ELASTICSEARCH_PASSWORD is required (the models import the Elasticsearch client).");
+	try {
+		const [comic, prefs, resolution] = await Promise.all([
+			import("../models/comic.model"),
+			import("../models/userpreferences.model"),
+			import("../utils/metadata.resolution.utils"),
+		]);
+		return { Comic: comic.default, UserPreferences: prefs.default, convertPreferences: resolution.convertPreferences };
+	} catch (err: any) {
+		throw new Error(`Could not load the models (check the Elasticsearch environment): ${err?.code ?? err?.name ?? "error"}`);
+	}
+}
+
 async function run(apply: boolean): Promise<number> {
 	RUN_ORDER.forEach((line) => console.log(line));
 	const uri = process.env.MONGO_URI;
@@ -37,6 +50,14 @@ async function run(apply: boolean): Promise<number> {
 		console.error("MONGO_URI is required.");
 		return 1;
 	}
+	let models: Awaited<ReturnType<typeof loadModels>>;
+	try {
+		models = await loadModels();
+	} catch (err: any) {
+		console.error(err.message);
+		return 1;
+	}
+	const { Comic, UserPreferences, convertPreferences } = models;
 	await mongoose.connect(uri);
 	try {
 		const comics = mongoose.connection.collection("comics");
