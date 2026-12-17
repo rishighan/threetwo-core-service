@@ -253,14 +253,20 @@ describe("placeUnwant", () => {
 		findOne: jest.fn(() => ({ lean: async () => doc })),
 		// Only the hook-firing methods exist: updateOne/deleteOne would never reach Elasticsearch.
 		findOneAndUpdate: jest.fn(),
-		findOneAndRemove: jest.fn(),
+		findOneAndRemove: jest.fn(async () => doc),
 	});
+	const still = {
+		"acquisition.source.wanted": true,
+		"rawFileDetails.filePath": { $exists: false },
+		"acquisition.directconnect.downloads.0": { $exists: false },
+		"acquisition.torrent.0": { $exists: false },
+	};
 	const w = validateWant(req());
 
 	it("absent: no record, nothing written", async () => {
 		const m = model(null);
 		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "absent" });
-		expect(m.findOne).toHaveBeenCalledWith(wantFilter(w));
+		expect(m.findOne).toHaveBeenCalledWith({ ...wantFilter(w), "acquisition.source.wanted": true });
 		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
 		expect(m.findOneAndRemove).not.toHaveBeenCalled();
 	});
@@ -288,8 +294,19 @@ describe("placeUnwant", () => {
 	it("removed: a pure placeholder is deleted", async () => {
 		const m = model({ _id: "c", acquisition: { directconnect: { downloads: [] }, torrent: [] } });
 		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "removed" });
-		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "c" });
+		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "c", ...still });
 		expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+	});
+
+	it("a placeholder filled between the read and the delete is cleared, not deleted", async () => {
+		const placeholder = { _id: "d", acquisition: { source: { wanted: true } } };
+		const m = model(placeholder);
+		m.findOne
+			.mockReturnValueOnce({ lean: async () => placeholder })
+			.mockReturnValueOnce({ lean: async () => ({ ...placeholder, rawFileDetails: { filePath: "/c/d.cbz" } }) });
+		m.findOneAndRemove.mockResolvedValueOnce(null);
+		expect(await placeUnwant(m, w)).toEqual({ ok: true, state: "cleared" });
+		expect(m.findOneAndUpdate).toHaveBeenCalledWith({ _id: "d" }, expect.anything(), REINDEX);
 	});
 
 	it("a series want is matched by its own filter only (issue wants are never queried)", async () => {
@@ -298,7 +315,7 @@ describe("placeUnwant", () => {
 		await placeUnwant(m, series);
 		expect(m.findOne).toHaveBeenCalledTimes(1);
 		expect(m.findOne).toHaveBeenCalledWith(expect.objectContaining({ "wanted.issue.id": null }));
-		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "s" });
+		expect(m.findOneAndRemove).toHaveBeenCalledWith({ _id: "s", ...still });
 	});
 });
 

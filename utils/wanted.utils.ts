@@ -151,6 +151,14 @@ export const placeWant = async (model: any, want: Want, canonical: any) => {
 	return { ok: true, state: "created" };
 };
 
+/** A record that is still only a want: wanted, no file, no download records. */
+const PLACEHOLDER = {
+	"acquisition.source.wanted": true,
+	"rawFileDetails.filePath": { $exists: false },
+	"acquisition.directconnect.downloads.0": { $exists: false },
+	"acquisition.torrent.0": { $exists: false },
+};
+
 const hasDownloads = (doc: any): boolean =>
 	!!(doc?.acquisition?.directconnect?.downloads?.length || doc?.acquisition?.torrent?.length);
 
@@ -158,8 +166,8 @@ const hasDownloads = (doc: any): boolean =>
  * Remove a want. A record with an imported file or downloads keeps its data and only loses
  * the want; a pure placeholder is deleted. Series wants do not touch their issue wants.
  */
-export const placeUnwant = async (model: any, want: Want) => {
-	const existing = await model.findOne(wantFilter(want)).lean();
+export const placeUnwant = async (model: any, want: Want): Promise<{ ok: true; state: string }> => {
+	const existing = await model.findOne({ ...wantFilter(want), "acquisition.source.wanted": true }).lean();
 	if (!existing) return { ok: true, state: "absent" };
 	if (isOwned(existing) || hasDownloads(existing)) {
 		await model.findOneAndUpdate(
@@ -170,8 +178,9 @@ export const placeUnwant = async (model: any, want: Want) => {
 		return { ok: true, state: "cleared" };
 	}
 	// findOneAndRemove, not findOneAndDelete: on mongoose 6 only it fires the hook that removes from the index.
-	await model.findOneAndRemove({ _id: existing._id });
-	return { ok: true, state: "removed" };
+	// Deleted only if still a placeholder; one filled or downloaded since the read is taken back instead.
+	const removed = await model.findOneAndRemove({ _id: existing._id, ...PLACEHOLDER });
+	return removed ? { ok: true, state: "removed" } : placeUnwant(model, want);
 };
 
 export const SEARCH_OUTCOMES = ["found", "none", "error"] as const;
