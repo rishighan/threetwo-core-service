@@ -420,11 +420,24 @@ export const typeDefs = gql`
 
 	type SearchResult { hits: [SearchResultHit!]!, status: [SearchSourceStatus!]! }
 
+	# owned: file imported; wanted = downloading + missing; complete: every issue record owned.
+	type WantedSeriesState {
+		total: Int!
+		owned: Int!
+		wanted: Int!
+		downloading: Int!
+		missing: Int!
+		complete: Boolean!
+	}
+
 	type Query {
 		# Search the metadata sources; each hit says if you own or want it.
 		# limit is per source and page is that page of every source (default 1, max 50),
 		# so one page holds up to limit x sources hits.
 		search(q: String!, kind: String, sources: [String!], limit: Int, page: Int): SearchResult
+
+		# Issue counts of a wanted series (its volume's issue wants and their imports).
+		wantedSeriesState(source: String!, volumeId: Int!): WantedSeriesState!
 
 		# Get a single comic by ID
 		comic(id: ID!): Comic

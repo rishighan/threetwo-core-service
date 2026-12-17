@@ -119,3 +119,9 @@ export const seriesState = (issueWants: any[]) => {
 	s.complete = s.total > 0 && s.owned === s.total;
 	return s;
 };
+
+/** seriesState of a wanted series, from the issue records of its volume (issue wants and the imports they became). */
+export const seriesStateFor = async (model: any, source: string, volumeId: number) =>
+	seriesState(
+		await model.find({ "wanted.source": source, "wanted.volume.id": volumeId, "wanted.issue.id": { $type: "number" } }).lean()
+	);

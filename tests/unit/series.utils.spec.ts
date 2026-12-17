@@ -1,4 +1,4 @@
-import { expandSeries, planSeriesExpansion, seriesState, validateExpansion } from "../../utils/series.utils";
+import { expandSeries, planSeriesExpansion, seriesState, seriesStateFor, validateExpansion } from "../../utils/series.utils";
 import { wantDoc, validateWant } from "../../utils/wanted.utils";
 
 /** In-memory model for the filter shapes used here: dotted equality (null = missing), $or, $in, $type string. */
@@ -118,5 +118,15 @@ describe("seriesState", () => {
 	it("is complete only when every issue is owned", () => {
 		expect(seriesState([owned(1), owned(2)]).complete).toBe(true);
 		expect(seriesState([]).complete).toBe(false);
+	});
+});
+
+describe("seriesStateFor", () => {
+	it("counts the volume's issue records only: not the series itself, another volume or another source", async () => {
+		const imported = issueDoc(102, { acquisition: { source: { wanted: false } }, rawFileDetails: { filePath: "/c/a.cbz" } });
+		const other = wantDoc(validateWant({ source: "metron", kind: "issue", volume, issue: { id: 1 } }));
+		const m = memoryModel([seriesWant, issueDoc(101), imported, other, owned(103)]);
+		expect(await seriesStateFor(m, "comicvine", 4050)).toEqual({ total: 2, owned: 1, wanted: 1, downloading: 0, missing: 1, complete: false });
+		expect(await seriesStateFor(m, "comicvine", 1)).toMatchObject({ total: 0, complete: false });
 	});
 });
