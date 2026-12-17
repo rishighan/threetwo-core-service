@@ -1,7 +1,8 @@
 import { createClient } from "redis";
-const redisURL = new URL(process.env.REDIS_URI);
+import { requireEnv } from "../utils/env.utils";
 
-const pubClient = createClient({ url: `redis://${redisURL.hostname}:6379` });
+// Use the full URI so a configured port, password, db or TLS scheme is kept.
+const pubClient = createClient({ url: requireEnv("REDIS_URI") });
 (async () => {
 	await pubClient.connect();
 })();

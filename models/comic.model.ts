@@ -24,6 +24,7 @@ import {
 	hasEmbeddedMetadata,
 	hasExternalMetadata,
 } from "../utils/search.utils";
+import { DEFAULT_ELASTICSEARCH_URI, elasticsearchAuth } from "../utils/env.utils";
 
 /**
  * Elasticsearch host URL from environment or default
@@ -31,22 +32,18 @@ import {
  * @constant
  */
 const ELASTICSEARCH_HOST =
-	process.env.ELASTICSEARCH_URI || "http://localhost:9200";
-console.log(`ELASTICSEARCH -> ${ELASTICSEARCH_HOST}`);
+	process.env.ELASTICSEARCH_URI || DEFAULT_ELASTICSEARCH_URI;
 
 /**
  * Elasticsearch client instance for comic indexing and searching
- * Configured with basic authentication for the Elasticsearch cluster
+ * Basic auth comes from env (see utils/env.utils.ts elasticsearchAuth)
  *
  * @type {Client}
  * @constant
  */
 export const eSClient = new Client({
 	node: ELASTICSEARCH_HOST,
-	auth: {
-		username: "elastic",
-		password: "password",
-	},
+	auth: elasticsearchAuth(),
 });
 
 /**
