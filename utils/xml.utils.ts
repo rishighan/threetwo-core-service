@@ -27,6 +27,8 @@ SOFTWARE.
  */
 
 import xml2js from "xml2js";
+import { promises as fs } from "fs";
+import path from "path";
 
 export const convertXMLToJSON = (xmlPayload) => {
 	const parser = new xml2js.Parser({
@@ -43,4 +45,14 @@ export const convertXMLToJSON = (xmlPayload) => {
 		.catch((error) => {
 			console.log(error);
 		});
+};
+
+/**
+ * Reads and parses a ComicInfo.xml file and returns its `comicinfo` root.
+ * Rejects (never hangs) when the file cannot be read or parsed.
+ */
+export const readComicInfoXML = async (filePath: string) => {
+	const json = await convertXMLToJSON(await fs.readFile(filePath, "utf8"));
+	if (!json) throw new Error(`Could not parse ${path.basename(filePath)}`);
+	return json.comicinfo;
 };

@@ -49,7 +49,7 @@ import {
 	walkFolder,
 	getMimeType,
 } from "../utils/file.utils";
-import { convertXMLToJSON } from "./xml.utils";
+import { convertXMLToJSON, readComicInfoXML } from "./xml.utils";
 const { MoleculerError } = require("moleculer").Errors;
 const fse = require("fs-extra");
 const Unrar = require("unrar");
@@ -367,30 +367,19 @@ const extractComicInfoXMLFromRarUsingP7zip = async (
 				)}`
 			)
 		) {
-			let comicinfoString = "";
-			const comicInfoXMLStream = createReadStream(
+			readComicInfoXML(
 				`${targetDirectory}/${path.basename(
 					filesToWriteToDisk.comicInfoXML
 				)}`
-			);
-			comicInfoXMLStream.on(
-				"data",
-				(data) => (comicinfoString += data)
-			);
-			comicInfoXMLStream.on("end", async () => {
-				const comicInfoJSON = await convertXMLToJSON(
-					comicinfoString.toString()
-				);
-				resolve({
-					comicInfoJSON: comicInfoJSON.comicinfo,
-				});
-			});
+			).then((comicInfoJSON) => resolve({ comicInfoJSON }), reject);
 		} else {
 			resolve({
 				comicInfoJSON: null,
 			});
 		}
 	});
+	// Handled by the await below; this stops an unhandled rejection meanwhile.
+	comicInfoXMLPromise.catch(() => undefined);
 
 	// Write the cover to disk
 	const coverBaseName = sanitize(path.basename(
@@ -500,30 +489,19 @@ export const extractComicInfoXMLFromZip = async (
 					)}`
 				)
 			) {
-				let comicinfoString = "";
-				const comicInfoXMLStream = createReadStream(
+				readComicInfoXML(
 					`${targetDirectory}/${path.basename(
 						filesToWriteToDisk.comicInfoXML
 					)}`
-				);
-				comicInfoXMLStream.on(
-					"data",
-					(data) => (comicinfoString += data)
-				);
-				comicInfoXMLStream.on("end", async () => {
-					const comicInfoJSON = await convertXMLToJSON(
-						comicinfoString.toString()
-					);
-					resolve({
-						comicInfoJSON: comicInfoJSON.comicinfo,
-					});
-				});
+				).then((comicInfoJSON) => resolve({ comicInfoJSON }), reject);
 			} else {
 				resolve({
 					comicInfoJSON: null,
 				});
 			}
 		});
+		// Handled by the await below; this stops an unhandled rejection meanwhile.
+		comicInfoXMLPromise.catch(() => undefined);
 		// Write the cover to disk
 		const coverBaseName = sanitize(path.basename(filesToWriteToDisk.coverFile, path.extname(filesToWriteToDisk.coverFile)));
 		const coverOutputFile = `${targetDirectory}/${coverBaseName}.png`;
