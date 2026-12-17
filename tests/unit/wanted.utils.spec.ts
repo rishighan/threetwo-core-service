@@ -406,6 +406,16 @@ describe("validateCandidates", () => {
 		expect(validateCandidates([c({ link: "http://idx/dl/0123456789abcdef0123.torrent" })])[0].link).toBeNull();
 	});
 
+	it("reduces an id that is a URL (a Prowlarr guid) by safeLink and keeps any other id", () => {
+		const ids = validateCandidates([
+			c({ source: "prowlarr", id: "https://idx.example/details.php?id=1&torrent_pass=XYZ" }),
+			c({ source: "prowlarr", id: "https://idx.example/dl/123/key/abc" }),
+			c({ source: "prowlarr", id: "c12fe1c06bba254a9dc9f519b335aa7c1367a88a" }),
+			c({ id: 42 }),
+		]).map((x) => x.id);
+		expect(ids).toEqual(["https://idx.example/details.php", undefined, "c12fe1c06bba254a9dc9f519b335aa7c1367a88a", "42"]);
+	});
+
 	it("rejects a non-array or a candidate without source and title", () => {
 		expect(() => validateCandidates("x")).toThrow(/array/);
 		expect(() => validateCandidates([{ source: "usenet", title: "x" }])).toThrow(/source/);

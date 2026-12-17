@@ -224,9 +224,11 @@ export const safeLink = (link: string): string | null => {
 	return `${url.protocol}//${url.host}${url.pathname}`;
 };
 const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
+/** A candidate id that is a URL (Prowlarr guids often are, and can embed keys) is reduced by safeLink. */
+const safeId = (id?: string) => (id && /^[a-z][\w+.-]*:/i.test(id) ? safeLink(id) ?? undefined : id);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** Whitelist the manual-pick list: at most 10, known fields only, links reduced by safeLink. */
+/** Whitelist the manual-pick list: at most 10, known fields only, links and URL ids reduced by safeLink. */
 export const validateCandidates = (list: unknown = []) => {
 	if (!Array.isArray(list)) throw new Error("candidates must be an array");
 	return list.slice(0, MAX_CANDIDATES).map((c: any) => {
@@ -240,7 +242,7 @@ export const validateCandidates = (list: unknown = []) => {
 			size: num(c.size),
 			seeders: num(c.seeders),
 			score: num(c.score),
-			id: str(c.id),
+			id: safeId(str(c.id)),
 			link: link && safeLink(link),
 			searchInstanceId: str(c.searchInstanceId),
 			tth: str(c.tth),
