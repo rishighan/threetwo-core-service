@@ -42,16 +42,20 @@ export const validateWant = (input: any) => {
 	const { source, kind, volume, issue, locgId, raw } = input ?? {};
 	if (!WANT_SOURCES.includes(source)) throw new Error("source must be one of " + WANT_SOURCES.join("|"));
 	if (!WANT_KINDS.includes(kind)) throw new Error("kind must be one of " + WANT_KINDS.join("|"));
-	if (volume?.id == null && !locgId) throw new Error("volume.id (or locgId) is required");
-	if ((kind === "issue" || kind === "trade") && issue?.id == null) throw new Error("issue.id is required for " + kind);
+	const volumeId = volume?.id == null ? null : Number(volume.id);
+	const issueId = issue?.id == null ? null : Number(issue.id);
+	if (Number.isNaN(volumeId) || Number.isNaN(issueId)) throw new Error("ids must be numbers");
+	if (volumeId == null && !locgId) throw new Error("volume.id (or locgId) is required");
+	const single = kind === "issue" || kind === "trade";
+	if (single && issueId == null) throw new Error("issue.id is required for " + kind);
 	if (raw !== undefined && !isObject(raw)) throw new Error("raw must be an object");
-	const { id, name, url, image } = volume ?? {};
+	const { name, url, image } = volume ?? {};
 	return {
 		source: source as string,
 		kind: kind as string,
-		volume: volume ? { id, name, url, image } : undefined,
-		issue: issue
-			? { id: issue.id, issueNumber: String(issue.issueNumber ?? ""), coverDate: issue.coverDate }
+		volume: volume ? { id: volumeId, name, url, image } : undefined,
+		issue: single && issue
+			? { id: issueId, issueNumber: String(issue.issueNumber ?? ""), coverDate: issue.coverDate }
 			: null,
 		locgId: locgId ? String(locgId) : undefined,
 		raw: raw as any,
@@ -95,12 +99,22 @@ export const wantFilter = (w: Want) =>
 			}
 		: { "sourcedMetadata.locg.id": w.locgId };
 
+/** Filter for an imported record that already is this issue/trade; null for series/arc. */
+export const ownedFilter = (w: Want) =>
+	w.kind === "issue" || w.kind === "trade"
+		? {
+				[`sourcedMetadata.${w.source}.id`]: w.source === "locg" ? w.locgId : w.issue?.id,
+				"rawFileDetails.filePath": { $type: "string" },
+			}
+		: null;
+
 /** A want is owned once a file has been imported into its record. */
 export const isOwned = (doc: any): boolean => !!doc?.rawFileDetails?.filePath;
 
 /** Create the want unless its record exists. Never modifies an existing record. */
 export const placeWant = async (model: any, want: Want, canonical: any) => {
-	const existing = await model.findOne(wantFilter(want)).lean();
+	const filters = [wantFilter(want), ownedFilter(want)].filter(Boolean);
+	const existing = await model.findOne({ $or: filters }).lean();
 	if (existing) return { ok: true, state: isOwned(existing) ? "owned" : "exists" };
 	try {
 		await model.create(wantDoc(want, canonical));

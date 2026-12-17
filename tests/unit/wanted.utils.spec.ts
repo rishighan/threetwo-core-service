@@ -54,7 +54,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { isOwned, placeWant, validateWant, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { isOwned, placeWant, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -84,6 +84,17 @@ describe("validateWant", () => {
 		expect(() => validateWant(input)).toThrow();
 	});
 
+	it("coerces ids to numbers and rejects NaN", () => {
+		const w = validateWant(req({ volume: { id: "4050" }, issue: { id: "99" } }));
+		expect([w.volume?.id, w.issue?.id]).toEqual([4050, 99]);
+		expect(() => validateWant(req({ volume: { id: "abc" } }))).toThrow();
+		expect(() => validateWant(req({ issue: { id: "abc" } }))).toThrow();
+	});
+
+	it("drops a supplied issue for series and arc", () => {
+		expect(validateWant(req({ kind: "arc" })).issue).toBeNull();
+	});
+
 	it("accepts a series want without an issue and a locg want by locgId", () => {
 		expect(validateWant(req({ kind: "series", issue: undefined })).issue).toBeNull();
 		expect(() => validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 } })).not.toThrow();
@@ -104,6 +115,7 @@ describe("wantDoc and wantFilter", () => {
 	it.each(["series", "arc"])("locks format %s with userOverride and has no issue", (kind) => {
 		const doc = wantDoc(validateWant(req({ kind, issue: undefined })), canonical);
 		expect(doc.wanted.issue).toBeNull();
+		expect(doc.wanted.markEntireVolumeWanted).toBe(kind === "series");
 		expect(doc.canonicalMetadata.format).toMatchObject({ value: kind, userOverride: true });
 	});
 
@@ -153,5 +165,68 @@ describe("placeWant", () => {
 	it("isOwned needs a file path", () => {
 		expect(isOwned({ rawFileDetails: {} })).toBe(false);
 		expect(isOwned(null)).toBe(false);
+	});
+});
+
+describe("ownedFilter", () => {
+	it("matches an imported issue by its source id and a file path", () => {
+		expect(ownedFilter(validateWant(req()))).toEqual({
+			"sourcedMetadata.comicvine.id": 99,
+			"rawFileDetails.filePath": { $type: "string" },
+		});
+	});
+
+	it("uses locgId for a pull-list want", () => {
+		const w = validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 } });
+		expect(ownedFilter(w)).toMatchObject({ "sourcedMetadata.locg.id": "5" });
+	});
+
+	it("is null for series and arc, so an owned issue does not block them", () => {
+		expect(ownedFilter(validateWant(req({ kind: "series" })))).toBeNull();
+	});
+});
+
+describe("placeWant owned lookup", () => {
+	// Fake collection that evaluates the $or against stored docs by simple path match.
+	const get = (o: any, path: string) => path.split(".").reduce((c, k) => c?.[k], o);
+	const matches = (d: any, f: any) =>
+		Object.entries(f).every(([k, v]: any) =>
+			v && v.$type ? typeof get(d, k) === "string" : (get(d, k) ?? null) === v
+		);
+	const store = (docs: any[]) => ({
+		findOne: (q: any) => ({ lean: async () => docs.find((d) => q.$or.some((f: any) => matches(d, f))) ?? null }),
+		create: jest.fn(),
+	});
+	const imported = (src = "comicvine", file: string | undefined = "/c/a.cbz") => ({
+		sourcedMetadata: { [src]: { id: 99 } },
+		rawFileDetails: { filePath: file },
+	});
+	const w = validateWant(req());
+
+	it("owned: imported comic with the same source id and a file", async () => {
+		expect(await placeWant(store([imported()]), w, {})).toMatchObject({ state: "owned" });
+	});
+
+	it("not owned without a file path: creates", async () => {
+		expect(await placeWant(store([imported("comicvine", null as any)]), w, {})).toMatchObject({ state: "created" });
+	});
+
+	it("same id under a different source is not owned", async () => {
+		expect(await placeWant(store([imported("metron")]), w, {})).toMatchObject({ state: "created" });
+	});
+
+	it("a series want is not blocked by an owned issue of that series", async () => {
+		const series = validateWant(req({ kind: "series" }));
+		expect(await placeWant(store([imported()]), series, {})).toMatchObject({ state: "created" });
+	});
+
+	it("creates a series want and a LoCG want (id kept in sourcedMetadata)", async () => {
+		const m = store([]);
+		await placeWant(m, validateWant(req({ kind: "series" })), {});
+		expect(m.create.mock.calls[0][0].wanted.markEntireVolumeWanted).toBe(true);
+		const locg = validateWant({ source: "locg", kind: "issue", locgId: 5, issue: { id: 1 }, raw: { title: "X" } });
+		expect(wantSourcedMetadata(locg)).toEqual({ locg: { title: "X", id: "5" } });
+		await placeWant(m, locg, {});
+		expect(m.create.mock.calls[1][0].sourcedMetadata.locg.id).toBe("5");
 	});
 });

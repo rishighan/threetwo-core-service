@@ -744,6 +744,7 @@ ComicSchema.index({ "rawFileDetails.filePath": 1 }); // For import statistics qu
 ComicSchema.index({ "rawFileDetails.name": 1 }); // For duplicate detection
 ComicSchema.index({ "wanted.volume.id": 1 }); // For wanted comics queries
 ComicSchema.index({ "acquisition.source.wanted": 1 }); // The wanted flag readers
+for (const src of ["comicvine", "metron", "gcd", "locg"]) ComicSchema.index({ [`sourcedMetadata.${src}.id`]: 1 }); // Owned check in markWanted
 
 /**
  * Comic Model
