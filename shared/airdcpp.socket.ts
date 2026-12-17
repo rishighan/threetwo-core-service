@@ -39,7 +39,7 @@ class AirDCPPSocket {
 			username: string;
 			password: string;
 		},
-		overrides: { reconnectInterval?: number } = {}
+		overrides: { autoReconnect?: boolean } = {}
 	) {
 		const socketProtocol =
 			configuration.protocol === "https" ? "wss" : "ws";
@@ -47,7 +47,7 @@ class AirDCPPSocket {
 			url: `${socketProtocol}://${configuration.hostname}/api/v1/`,
 			autoReconnect: true,
 			// Seconds (airdcpp-apisocket multiplies by 1000): about 83 min, so a socket that
-			// is never closed retries rarely. The persistent bundle watcher passes its own.
+			// is never closed retries rarely. The bundle watcher turns this off and reconnects itself.
 			reconnectInterval: 5000,
 			logLevel: "verbose",
 			ignoredListenerEvents: [
@@ -68,12 +68,13 @@ class AirDCPPSocket {
 	 * @async
 	 * @returns {Promise<any>} Session information returned by the server.
 	 */
-	async connect(): Promise<any> {
+	async connect(retryOnFailure = true): Promise<any> {
 		if (
 			this.socketInstance &&
 			typeof this.socketInstance.connect === "function"
 		) {
-			return await this.socketInstance.connect();
+			// retryOnFailure false: reject when the server cannot be reached instead of retrying.
+			return await this.socketInstance.connect(undefined, undefined, retryOnFailure);
 		}
 		return Promise.reject(
 			new Error("Connect method not available on socket instance")
@@ -122,6 +123,16 @@ class AirDCPPSocket {
 	 */
 	onConnected(handler: () => void): void {
 		this.socketInstance.onConnected = handler;
+	}
+
+	/** Runs `handler` each time the socket closes, for any reason. */
+	onDisconnected(handler: () => void): void {
+		this.socketInstance.onDisconnected = handler;
+	}
+
+	/** True while the socket is open and logged in. */
+	isConnected(): boolean {
+		return this.socketInstance.isConnected();
 	}
 
 	/**

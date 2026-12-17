@@ -1,15 +1,28 @@
 const sockets: any[] = [];
+// Each queued function answers one connect(); with none queued, connect succeeds.
+const connects: Array<() => Promise<any>> = [];
 jest.mock("../../shared/airdcpp.socket", () => ({
 	__esModule: true,
 	default: class {
 		handlers: Record<string, (b: any) => void> = {};
 		connected?: () => void;
-		constructor() {
+		disconnected?: () => void;
+		up = false;
+		constructor(public config: any) {
 			sockets.push(this);
 		}
 		onConnected = (h: () => void) => (this.connected = h);
-		connect = jest.fn(async () => this.connected?.());
-		disconnect = jest.fn(async () => undefined);
+		onDisconnected = (h: () => void) => (this.disconnected = h);
+		isConnected = () => this.up;
+		connect = jest.fn(async () => {
+			const answer = connects.shift();
+			if (answer) return answer();
+			this.up = true;
+			this.connected?.();
+		});
+		disconnect = jest.fn(async () => {
+			this.up = false;
+		});
 		get = jest.fn();
 		addListener = jest.fn(async (_m: string, ev: string, cb: any) => {
 			this.handlers[ev] = cb;
@@ -22,7 +35,7 @@ jest.mock("../../config/redis.config", () => ({ pubClient: {}, subClient: {} }))
 import { ServiceBroker } from "moleculer";
 import SocketService from "../../services/socket.service";
 
-const settings = {
+const settings: Record<string, any> = {
 	"acquisition.airdcpp.protocol": "ws",
 	"acquisition.airdcpp.hostname": "dc.local",
 	"acquisition.airdcpp.port": 5600,
@@ -96,9 +109,79 @@ describe("socket service: finished AirDC++ bundles", () => {
 		expect(params(1).signals).toEqual({ bundle_fetch: true });
 	});
 
+	describe("recovery", () => {
+		let timer: jest.SpyInstance;
+		let warn: jest.SpyInstance;
+		beforeEach(() => {
+			timer = jest.spyOn(global, "setTimeout");
+			warn = jest.spyOn(svc.logger, "warn");
+		});
+		afterEach(() => {
+			timer.mockRestore();
+			warn.mockRestore();
+		});
+		/** The delay of the last reconnect the watcher scheduled; runs it and lets it connect. */
+		const runRetry = async () => {
+			const [cb, ms] = timer.mock.calls.filter(([f]) => String(f).includes("watchBundles")).pop()!;
+			await (cb as () => Promise<void>)();
+			return ms;
+		};
+		const current = () => sockets[sockets.length - 1];
+
+		it("a closed socket is replaced from fresh settings once, however often the close is seen", async () => {
+			const old = current();
+			settings["acquisition.airdcpp.hostname"] = "dc2.local";
+			old.disconnected();
+			old.disconnected();
+			expect(old.disconnect).toHaveBeenCalledTimes(1);
+			expect(svc.bundleSocket).toBeUndefined();
+			expect(await runRetry()).toBe(5000);
+			const s = current();
+			expect(s).not.toBe(old);
+			expect(s.config.hostname).toBe("dc2.local:5600");
+			expect(s.addListener).toHaveBeenCalledTimes(1);
+			// A late connect of the replaced socket adds no second listener.
+			old.connected();
+			expect(old.addListener).toHaveBeenCalledTimes(1);
+			expect(svc.bundleSocket).toBe(s);
+		});
+
+		it("a refused login backs off (5 s, 10 s), logs only the code, and recovers", async () => {
+			connects.push(() => Promise.reject({ code: 401, message: "Invalid password pw" }));
+			current().disconnected();
+			expect(await runRetry()).toBe(5000);
+			expect(await runRetry()).toBe(10000);
+			expect(current().addListener).toHaveBeenCalledTimes(1);
+			const lines = warn.mock.calls.map(([l]) => l).join("\n");
+			expect(lines).toContain("(401)");
+			expect(lines).not.toMatch(/pw|dc2|admin/);
+		});
+
+		it("the poll rebuilds a dead socket, or one whose settings changed, instead of polling it", async () => {
+			listDownloadWants.mockClear();
+			current().up = false;
+			await svc.pollBundles();
+			expect(svc.bundleSocket).toBeUndefined();
+			await runRetry();
+			settings["acquisition.airdcpp.password"] = "pw2";
+			await svc.pollBundles();
+			expect(svc.bundleSocket).toBeUndefined();
+			await runRetry();
+			expect(current().config.password).toBe("pw2");
+			expect(warn.mock.calls.map(([l]) => l)).toEqual([
+				expect.stringContaining("(not connected)"),
+				expect.stringContaining("(settings changed)"),
+			]);
+			expect(listDownloadWants).not.toHaveBeenCalled();
+			await svc.pollBundles();
+			expect(listDownloadWants).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("disconnects the watcher and clears the poll on stop", async () => {
+		const s = sockets[sockets.length - 1];
 		await broker.stop();
-		expect(sockets[0].disconnect).toHaveBeenCalled();
+		expect(s.disconnect).toHaveBeenCalled();
 		expect(svc.bundlePoll._destroyed).toBe(true);
 	});
 });

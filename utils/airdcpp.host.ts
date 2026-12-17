@@ -40,3 +40,11 @@ export async function resolveAirDCPPHost(
 		password: s["acquisition.airdcpp.password"],
 	};
 }
+
+/** The AirDCPPSocket configuration for a resolved host. */
+export const airdcppConfig = (h: AirDCPPHost) => ({
+	protocol: h.protocol,
+	hostname: `${h.hostname}:${h.port}`,
+	username: h.username,
+	password: h.password,
+});

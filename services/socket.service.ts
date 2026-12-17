@@ -9,7 +9,7 @@ const { MoleculerError } = require("moleculer").Errors;
 const SocketIOService = require("moleculer-io");
 const { v4: uuidv4 } = require("uuid");
 import AirDCPPSocket from "../shared/airdcpp.socket";
-import { resolveAirDCPPHost } from "../utils/airdcpp.host";
+import { airdcppConfig, resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { forwardSearchEvents } from "../utils/airdcpp.search.utils";
 import { bundleCompleted, bundleDone, comicFileIn, envMs, mapDownloadPath, parsePathMap } from "../utils/download.utils";
 import { COMICS_DIRECTORY } from "../constants/directories";
@@ -419,36 +419,45 @@ export default class SocketService extends Service {
 			methods: {
 				/**
 				 * One persistent AirDC++ socket that imports every finished bundle into its want
-				 * (library.importDownloadedComic matches it by wanted.download). The socket
-				 * reconnects by itself; while AirDC++ is unconfigured or refuses the login, retry in 60 s.
+				 * (library.importDownloadedComic matches it by wanted.download). The watcher does all
+				 * reconnecting itself: when the socket closes, the login is refused, or the poll finds the
+				 * AirDC++ settings changed, rewatchBundles drops it and connects anew from fresh settings.
 				 */
 				watchBundles: async function () {
+					let s: AirDCPPSocket | undefined;
 					try {
 						const h = await resolveAirDCPPHost(this.broker);
 						if (this.stopping) return;
-						const s = new AirDCPPSocket(
-							{
-								protocol: h.protocol,
-								hostname: `${h.hostname}:${h.port}`,
-								username: h.username,
-								password: h.password,
-							},
-							{ reconnectInterval: 5 }
-						);
+						s = new AirDCPPSocket(airdcppConfig(h), { autoReconnect: false });
 						this.bundleSocket = s;
+						this.bundleHost = JSON.stringify(h);
 						s.onConnected(() => {
+							if (s !== this.bundleSocket) return;
 							s.addListener("queue", "queue_bundle_status", (b: any) => this.onBundleStatus(b)).catch(() =>
 								this.logger.error("AirDC++ bundle listener could not be added")
 							);
 						});
-						await s.connect();
+						s.onDisconnected(() => this.rewatchBundles(s, "disconnected"));
+						await s.connect(false);
+						if (s === this.bundleSocket) this.bundleFailures = 0;
 					} catch (err) {
-						if (this.stopping) return;
 						// Name the error code only: AirDC++ errors can carry the host and login.
-						this.logger.warn(`AirDC++ bundle watcher not connected (${err?.code ?? "error"}), retrying in 60 s`);
-						await this.bundleSocket?.disconnect().catch(() => undefined);
-						this.bundleRetry = setTimeout(() => this.watchBundles(), 60_000);
+						this.rewatchBundles(s, err?.code ?? "error");
 					}
+				},
+				/**
+				 * Drop the watcher socket `s` and watch again after a backoff (5 s doubling to 5 min).
+				 * Acts only for the current socket, so one failure seen twice reconnects once.
+				 */
+				rewatchBundles: function (s: AirDCPPSocket | undefined, reason: string) {
+					if (this.stopping || s !== this.bundleSocket) return;
+					this.bundleSocket = undefined;
+					s?.disconnect().catch(() => undefined);
+					const ms = Math.min(5_000 * 2 ** (this.bundleFailures ?? 0), 300_000);
+					this.bundleFailures = (this.bundleFailures ?? 0) + 1;
+					this.logger.warn(`AirDC++ bundle watcher down (${reason}), reconnecting in ${ms / 1000} s`);
+					clearTimeout(this.bundleRetry);
+					this.bundleRetry = setTimeout(() => this.watchBundles(), ms);
 				},
 				/**
 				 * Signal 1: a `queue_bundle_status` event saying complete. Signal 2: the bundle fetched
@@ -464,9 +473,13 @@ export default class SocketService extends Service {
 				 * not landed at the event, or an event missed while core was down, is still imported.
 				 */
 				pollBundles: async function () {
-					if (this.polling || !this.bundleSocket) return;
+					const s = this.bundleSocket;
+					if (this.polling || !s) return;
 					this.polling = true;
 					try {
+						const h = await resolveAirDCPPHost(this.broker).catch((): null => null);
+						if (!h || JSON.stringify(h) !== this.bundleHost) return this.rewatchBundles(s, "settings changed");
+						if (!s.isConnected()) return this.rewatchBundles(s, "not connected");
 						const wants: { id: string }[] = await this.broker.call("library.listDownloadWants", { kind: "dc++" });
 						for (const w of wants) {
 							const fetched = await this.fetchBundle(w.id);
@@ -478,8 +491,8 @@ export default class SocketService extends Service {
 						this.polling = false;
 					}
 				},
-				fetchBundle: function (id: string) {
-					return this.bundleSocket.get(`queue/bundles/${id}`).catch((): null => null);
+				fetchBundle: async function (id: string) {
+					return this.bundleSocket?.get(`queue/bundles/${id}`).catch((): null => null) ?? null;
 				},
 				/** A finished bundle -> its comic file (mapped by DOWNLOAD_PATH_MAP) -> library.importDownloadedComic. */
 				importBundle: async function (bundle: any, signals: Record<string, boolean>) {

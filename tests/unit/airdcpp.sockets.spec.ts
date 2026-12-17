@@ -9,6 +9,7 @@ jest.mock("../../shared/airdcpp.socket", () => ({
 			sockets.push(this);
 		}
 		onConnected = jest.fn();
+		onDisconnected = jest.fn();
 		connect = jest.fn(async () => undefined);
 		disconnect = jest.fn(async () => undefined);
 		get = jest.fn(async () => (next.get ? next.get() : []));
@@ -45,8 +46,9 @@ describe("short-lived AirDC++ sockets", () => {
 	afterAll(() => broker.stop());
 	const last = () => sockets[sockets.length - 1];
 
-	it("only the bundle watcher gets a short reconnect interval", () => {
-		expect(sockets[0].overrides).toEqual({ reconnectInterval: 5 });
+	it("only the bundle watcher turns the library's reconnect off (it reconnects itself)", () => {
+		expect(sockets[0].overrides).toEqual({ autoReconnect: false });
+		expect(sockets.slice(1).every((s) => Object.keys(s.overrides).length === 0)).toBe(true);
 	});
 
 	it("getHubs disconnects after success and after failure", async () => {
