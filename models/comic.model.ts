@@ -477,6 +477,7 @@ const LOCGSchema = mongoose.Schema({
 	rating: Number,
 	pulls: Number,
 	potw: Number,
+	id: String, // Dedupe key for pull-list wants (see utils/wanted.utils)
 });
 
 /**
@@ -524,6 +525,19 @@ const wantedSchema = mongoose.Schema(
 	{
 		source: { type: String, default: null },
 		markEntireVolumeWanted: Boolean,
+		// One doc per wanted issue; null for a series want. Replaces `issues` (removed by the wanted-split migration).
+		issue: {
+			type: { _id: false, id: Number, issueNumber: String, coverDate: String },
+			default: null,
+		},
+		lastSearch: {
+			type: {
+				_id: false,
+				at: Date,
+				outcome: { type: String, enum: ["found", "none", "error"] },
+			},
+			default: null,
+		},
 		issues: {
 			type: [
 				{
@@ -729,6 +743,18 @@ ComicSchema.plugin(paginate);
 ComicSchema.index({ "rawFileDetails.filePath": 1 }); // For import statistics queries
 ComicSchema.index({ "rawFileDetails.name": 1 }); // For duplicate detection
 ComicSchema.index({ "wanted.volume.id": 1 }); // For wanted comics queries
+ComicSchema.index({ "acquisition.source.wanted": 1 }); // The wanted flag readers
+// One want per (source, volume, issue). Wants without a volume id (pull list) are deduped by wantedKey.
+ComicSchema.index(
+	{ "wanted.source": 1, "wanted.volume.id": 1, "wanted.issue.id": 1 },
+	{
+		unique: true,
+		partialFilterExpression: {
+			"acquisition.source.wanted": true,
+			"wanted.volume.id": { $exists: true },
+		},
+	}
+);
 
 /**
  * Comic Model
