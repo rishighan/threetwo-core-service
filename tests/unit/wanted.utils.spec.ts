@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { REINDEX, findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { REINDEX, findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, safeLink, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -336,6 +336,39 @@ describe("recordSearch", () => {
 	});
 });
 
+describe("safeLink", () => {
+	const hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+	it("magnets keep only xt and dn: trackers, even with an encoded passkey, are dropped", () => {
+		const tr = "https%3A%2F%2Ftracker%2Fannounce%3Fpasskey%3DXYZ";
+		expect(safeLink(`magnet:?xt=urn:btih:${hash}&dn=Saga%20007&tr=${tr}&xs=http%3A%2F%2Fx%2Fk%3DXYZ`)).toBe(
+			`magnet:?xt=urn%3Abtih%3A${hash}&dn=Saga+007`
+		);
+		expect(safeLink("magnet:?dn=Saga&tr=http%3A%2F%2Ft%2Fa")).toBeNull();
+	});
+
+	it("http(s) links keep no query and no login", () => {
+		expect(safeLink("https://idx.example/download.php?id=12&torrent_pass=XYZ")).toBe("https://idx.example/download.php");
+		expect(safeLink("https://idx.example/torrents.php?action=download&id=1&authkey=A&torrent_pass=B")).toBe(
+			"https://idx.example/torrents.php"
+		);
+		expect(safeLink("https://user:secret@idx.example/dl/12")).toBe("https://idx.example/dl/12");
+	});
+
+	it("drops an http(s) link whose path carries a key", () => {
+		expect(safeLink("https://idx.example/download/123/0123456789abcdef0123456789abcdef.torrent")).toBeNull();
+		expect(safeLink("https://idx.example/rss/passkey/abc/123.torrent")).toBeNull();
+		expect(safeLink("https://idx.example/dl/123/key/abc")).toBeNull();
+		expect(safeLink("https://idx.example/dl/aGVsbG8td29ybGQtc2VjcmV0LWtleQ==")).toBeNull();
+		expect(safeLink(`https://idx.example/torrent/${hash}`)).toBeNull();
+	});
+
+	it("drops other schemes and unparseable links", () => {
+		expect(safeLink("ftp://idx.example/a.torrent")).toBeNull();
+		expect(safeLink("javascript:alert(1)")).toBeNull();
+		expect(safeLink("not a url")).toBeNull();
+	});
+});
+
 describe("validateCandidates", () => {
 	const c = (o: any = {}) => ({ source: "dc++", title: "Saga 007 (2020).cbz", ...o });
 
@@ -346,15 +379,14 @@ describe("validateCandidates", () => {
 		expect(out[0]).not.toHaveProperty("evil");
 	});
 
-	it("drops a link that carries a key, keeps a clean one", () => {
-		const [keyed, upper, clean] = validateCandidates([
+	it("stores a link reduced by safeLink, null when dropped, nothing when none was given", () => {
+		const [keyed, none] = validateCandidates([
 			c({ source: "prowlarr", link: "http://prowlarr:9696/1/download?apikey=SECRET&link=x" }),
-			c({ source: "prowlarr", link: "http://idx/dl?file=1&PassKey=SECRET" }),
-			c({ source: "prowlarr", link: "http://prowlarr:9696/1/download?link=x" }),
+			c({ source: "prowlarr" }),
 		]);
-		expect(keyed.link).toBeUndefined();
-		expect(upper.link).toBeUndefined();
-		expect(clean.link).toBe("http://prowlarr:9696/1/download?link=x");
+		expect(keyed.link).toBe("http://prowlarr:9696/1/download");
+		expect(none.link).toBeUndefined();
+		expect(validateCandidates([c({ link: "http://idx/dl/0123456789abcdef0123.torrent" })])[0].link).toBeNull();
 	});
 
 	it("rejects a non-array or a candidate without source and title", () => {

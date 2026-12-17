@@ -535,7 +535,8 @@ const wantedSchema = mongoose.Schema(
 				_id: false,
 				at: Date,
 				outcome: { type: String, enum: ["found", "none", "error"] },
-				// Best-ranked results (at most 10) for a manual pick. Links never carry an API key.
+				// Best-ranked results (at most 10) for a manual pick. Links are reduced by safeLink
+				// (utils/wanted.utils.ts): no query, no login, no key-like path, magnets keep xt and dn only.
 				candidates: [
 					{
 						_id: false,

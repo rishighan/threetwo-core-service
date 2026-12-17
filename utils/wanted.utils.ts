@@ -184,12 +184,40 @@ export const validateOutcome = (outcome: unknown) => {
 };
 
 export const MAX_CANDIDATES = 10;
-/** A query parameter that carries a credential: such a link is never stored. */
-const SECRET_PARAM = /[?&](apikey|api_key|passkey|token)=/i;
+/** A path segment that names a key, or is long enough to be one (hex 16+, base64-like 24+). */
+const KEY_SEGMENT = /^(api_?key|passkey|authkey|rsskey|torrent_pass|token|key)$|^[0-9a-f]{16,}$|^[\w+=-]{24,}$/i;
+
+/**
+ * The part of a candidate link that is safe to store, by allowlist: a magnet keeps only
+ * `xt` and `dn` (its `tr=` trackers can embed passkeys); an http(s) link keeps no query
+ * and no login, and is dropped when a path segment looks like a key. Anything else, or a
+ * dropped link, is null: acquisition re-resolves the candidate by its Prowlarr id.
+ */
+export const safeLink = (link: string): string | null => {
+	if (/^magnet:\?/i.test(link)) {
+		const all = new URLSearchParams(link.slice(link.indexOf("?") + 1));
+		const kept = new URLSearchParams();
+		for (const k of ["xt", "dn"]) {
+			const v = all.get(k);
+			if (v) kept.set(k, v);
+		}
+		return kept.has("xt") ? `magnet:?${kept}` : null;
+	}
+	let url: URL;
+	try {
+		url = new URL(link);
+	} catch {
+		return null;
+	}
+	if (!["http:", "https:"].includes(url.protocol)) return null;
+	const segments = url.pathname.split("/").map((p) => decodeURIComponent(p).replace(/\.\w{1,8}$/, ""));
+	if (segments.some((p) => KEY_SEGMENT.test(p))) return null;
+	return `${url.protocol}//${url.host}${url.pathname}`;
+};
 const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** Whitelist the manual-pick list: at most 10, known fields only, a link with a key is dropped. */
+/** Whitelist the manual-pick list: at most 10, known fields only, links reduced by safeLink. */
 export const validateCandidates = (list: unknown = []) => {
 	if (!Array.isArray(list)) throw new Error("candidates must be an array");
 	return list.slice(0, MAX_CANDIDATES).map((c: any) => {
@@ -204,7 +232,7 @@ export const validateCandidates = (list: unknown = []) => {
 			seeders: num(c.seeders),
 			score: num(c.score),
 			id: str(c.id),
-			link: link && !SECRET_PARAM.test(link) ? link : undefined,
+			link: link && safeLink(link),
 			searchInstanceId: str(c.searchInstanceId),
 			tth: str(c.tth),
 		};
