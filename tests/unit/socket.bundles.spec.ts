@@ -109,6 +109,14 @@ describe("socket service: finished AirDC++ bundles", () => {
 		expect(params(1).signals).toEqual({ bundle_fetch: true });
 	});
 
+	it("imports a bundle seen by the event and the poll at the same time once", async () => {
+		importDownloadedComic.mockClear();
+		await Promise.all([svc.importBundle(done, { event: true }), svc.importBundle(done, { bundle_fetch: true })]);
+		expect(importDownloadedComic).toHaveBeenCalledTimes(1);
+		await svc.importBundle(done, { bundle_fetch: true });
+		expect(importDownloadedComic).toHaveBeenCalledTimes(2);
+	});
+
 	describe("recovery", () => {
 		let timer: jest.SpyInstance;
 		let warn: jest.SpyInstance;

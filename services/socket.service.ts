@@ -494,10 +494,15 @@ export default class SocketService extends Service {
 				fetchBundle: async function (id: string) {
 					return this.bundleSocket?.get(`queue/bundles/${id}`).catch((): null => null) ?? null;
 				},
-				/** A finished bundle -> its comic file (mapped by DOWNLOAD_PATH_MAP) -> library.importDownloadedComic. */
+				/**
+				 * A finished bundle -> its comic file (mapped by DOWNLOAD_PATH_MAP) -> library.importDownloadedComic.
+				 * One import per bundle at a time: the event and the poll can see the same bundle together.
+				 */
 				importBundle: async function (bundle: any, signals: Record<string, boolean>) {
 					const b = bundleCompleted(bundle);
 					if (!b) return this.logger.info(`DC++ bundle ${bundle?.id ?? "?"}: not complete or no target`);
+					if (this.importing.has(b.id)) return;
+					this.importing.add(b.id);
 					try {
 						const target = mapDownloadPath(b.target, parsePathMap(process.env.DOWNLOAD_PATH_MAP));
 						// A folder that cannot be listed is passed on as is, so core records why.
@@ -512,6 +517,8 @@ export default class SocketService extends Service {
 						});
 					} catch (err) {
 						this.logger.error(`DC++ bundle ${b.id} import failed (${err?.code ?? err?.name ?? "error"})`);
+					} finally {
+						this.importing.delete(b.id);
 					}
 				},
 				sleep: (ms: number): Promise<NodeJS.Timeout> => {
@@ -578,6 +585,7 @@ export default class SocketService extends Service {
 					}
 				});
 				this.stopping = false;
+				this.importing = new Set<string>();
 				this.watchBundles();
 				this.bundlePoll = setInterval(() => this.pollBundles(), envMs("DOWNLOAD_POLL_MS", 60_000));
 			},
