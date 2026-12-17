@@ -215,12 +215,15 @@ export const recordSearch = async (model: any, want: Want, outcome: string, cand
 
 export const DOWNLOAD_KINDS = ["dc++", "torrent"] as const;
 
-/** Throws unless the download is { kind: "dc++"|"torrent", id } with a non-empty id. */
+/**
+ * Throws unless the download is { kind: "dc++"|"torrent", id } with a non-empty id. The id is
+ * stored and matched as a string: a DC++ bundle id as is, a torrent infoHash lowercased.
+ */
 export const validateDownload = (input: any) => {
 	const { kind, id } = input ?? {};
 	if (!DOWNLOAD_KINDS.includes(kind)) throw new Error("download.kind must be one of " + DOWNLOAD_KINDS.join("|"));
 	if (str(id) === undefined) throw new Error("download.id is required");
-	return { kind: kind as string, id: String(id) };
+	return { kind: kind as string, id: kind === "torrent" ? String(id).toLowerCase() : String(id) };
 };
 
 /** Link a started download to its want (wanted.download), so the import can find the want by bundle id or infoHash. */

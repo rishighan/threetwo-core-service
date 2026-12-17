@@ -560,6 +560,8 @@ const wantedSchema = mongoose.Schema(
 				kind: { type: String, enum: ["dc++", "torrent"] },
 				id: String,
 				at: Date,
+				// Set when importing the finished download failed; never a path or a credential.
+				error: String,
 			},
 			default: null,
 		},

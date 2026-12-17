@@ -13,6 +13,7 @@ import { isNil, isUndefined } from "lodash";
 import { pubClient } from "../config/redis.config";
 import path from "path";
 import { ENQUEUE_PARAMS } from "../constants/jobqueue";
+import { fileImportFields } from "../utils/importback.utils";
 const { MoleculerError } = require("moleculer").Errors;
 
 export default class JobQueueService extends Service {
@@ -94,17 +95,6 @@ export default class JobQueueService extends Service {
 							const result = await extractFromArchive(
 								fileObject.filePath
 							);
-							const {
-								name,
-								filePath,
-								fileSize,
-								extension,
-								mimeType,
-								cover,
-								containedIn,
-								comicInfoJSON,
-							} = result;
-
 							// 3a. Infer any issue-related metadata from the filename
 							const { inferredIssueDetails } = refineQuery(
 								result.name
@@ -114,31 +104,16 @@ export default class JobQueueService extends Service {
 								JSON.stringify(inferredIssueDetails, null, 2)
 							);
 
-							// 3b. Orchestrate the payload
+							// 3b. Orchestrate the payload (the same file fields a download import writes)
+							const file = fileImportFields(result, inferredIssueDetails);
 							const payload = {
-								importStatus: {
-									isImported: true,
-									tagged: false,
-									matchedResult: {
-										score: "0",
-									},
-								},
-								rawFileDetails: {
-									name,
-									filePath,
-									fileSize,
-									extension,
-									mimeType,
-									containedIn,
-									cover,
-								},
-								inferredMetadata: {
-									issue: inferredIssueDetails,
-								},
+								importStatus: file.importStatus,
+								rawFileDetails: file.rawFileDetails,
+								inferredMetadata: file.inferredMetadata,
 								sourcedMetadata: {
 									// except for ComicInfo.xml, everything else should be copied over from the
 									// parent comic
-									comicInfo: comicInfoJSON,
+									comicInfo: file.comicInfo,
 								},
 								// since we already have at least 1 copy
 								// mark it as not wanted by default

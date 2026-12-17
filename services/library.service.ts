@@ -47,6 +47,8 @@ import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.re
 import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateOutcome, validateWant, wantFilter, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
+import { refineQuery } from "filename-parser";
+import { fileImportFields, importIntoWant } from "../utils/importback.utils";
 import { convertXMLToJSON } from "../utils/xml.utils";
 import {
 	IExtractComicBookCoverErrorResponse,
@@ -161,50 +163,24 @@ export default class ImportService extends Service {
 					},
 				},
 				/**
-				 * Finishes importing a comic that was downloaded via AirDC++.
-				 * Looks up the comic by the DirectConnect bundle id, and if a
-				 * file with the same name doesn't already exist in the DB,
-				 * dispatches an `importqueue.processImport` job to bring it
-				 * into the library. No-ops (with a log) if already imported.
+				 * A download finished: { download: { kind: "dc++"|"torrent", id }, file } imports
+				 * `file` (inside the comics directory) into the want whose wanted.download matches,
+				 * and clears the want. Broker-only. See utils/importback.utils importIntoWant.
 				 */
 				importDownloadedComic: {
-					rest: "POST /importDownloadedComic",
+					visibility: "public",
 					params: {},
-					handler: async (ctx: Context<{ bundle: any }>) => {
-						console.log(ctx.params);
-						// Find the comic by bundleId
-						const referenceComicObject = await Comic.find({
-							"acquisition.directconnect.downloads.bundleId": `${ctx.params.bundle.data.id}`,
-						});
-						// Determine source where the comic was added from
-						// and gather identifying information about it
-						const sourceName =
-							referenceComicObject[0].acquisition.source.name;
-						const { sourcedMetadata } = referenceComicObject[0];
-
-						resolveInside(COMICS_DIRECTORY, ctx.params.bundle.data.name);
-						const filePath = `${COMICS_DIRECTORY}/${ctx.params.bundle.data.name}`;
-						let comicExists = await Comic.exists({
-							"rawFileDetails.name": `${path.basename(
-								ctx.params.bundle.data.name,
-								path.extname(ctx.params.bundle.data.name)
-							)}`,
-						});
-						if (!comicExists) {
-							// 2. Send the extraction job to the queue
-							await broker.call("importqueue.processImport", {
-								importType: "update",
-								sourcedFrom: sourceName,
-								bundleId: ctx.params.bundle.data.id,
-								sourcedMetadata,
-								fileObject: {
-									filePath,
-									// fileSize: item.stats.size,
-								},
-							});
-						} else {
-							console.log("Comic already exists in the library.");
+					async handler(ctx: Context<{ download: unknown; file: string }>) {
+						try {
+							validateDownload(ctx.params.download);
+							if (typeof ctx.params.file !== "string" || !ctx.params.file) throw new Error("file is required");
+						} catch (err) {
+							throw new Errors.MoleculerClientError(err.message, 422, "INVALID_DOWNLOAD");
 						}
+						return importIntoWant(Comic, ctx.params.download, ctx.params.file, COMICS_DIRECTORY, async (filePath) => {
+							const result = await extractFromArchive(filePath);
+							return fileImportFields(result, refineQuery(result.name).inferredIssueDetails);
+						});
 					},
 				},
 				/**

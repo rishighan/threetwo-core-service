@@ -362,7 +362,7 @@ describe("recordDownload", () => {
 	const w = validateWant(req());
 	const at = new Date("2026-12-16T00:00:00Z");
 
-	it.each([["dc++", 77, "77"], ["torrent", "c12f", "c12f"]])("sets wanted.download for %s", async (kind, id, stored) => {
+	it.each([["dc++", 77, "77"], ["dc++", "AbC", "AbC"], ["torrent", "c12f", "c12f"], ["torrent", "C12F", "c12f"]])("sets wanted.download for %s %p", async (kind, id, stored) => {
 		const m = { updateOne: jest.fn(async () => ({ matchedCount: 1 })) };
 		expect(await recordDownload(m, w, { kind, id }, at)).toEqual({ ok: true, matched: 1 });
 		expect(m.updateOne).toHaveBeenCalledWith(
