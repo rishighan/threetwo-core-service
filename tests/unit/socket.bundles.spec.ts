@@ -24,6 +24,7 @@ jest.mock("../../shared/airdcpp.socket", () => ({
 			this.up = false;
 		});
 		get = jest.fn();
+		post = jest.fn();
 		addListener = jest.fn(async (_m: string, ev: string, cb: any) => {
 			this.handlers[ev] = cb;
 		});
@@ -115,6 +116,51 @@ describe("socket service: finished AirDC++ bundles", () => {
 		expect(importDownloadedComic).toHaveBeenCalledTimes(1);
 		await svc.importBundle(done, { bundle_fetch: true });
 		expect(importDownloadedComic).toHaveBeenCalledTimes(2);
+	});
+
+	describe("listBundles / controlBundle (Downloads)", () => {
+		it("lists the queue over the watcher socket", async () => {
+			const s = sockets[0];
+			s.get.mockResolvedValueOnce([done]);
+			await expect(broker.call("socket.listBundles")).resolves.toEqual([done]);
+			expect(s.get).toHaveBeenLastCalledWith("queue/bundles/0/500");
+		});
+
+		it("pauses, resumes and deletes by priority and remove", async () => {
+			const s = sockets[0];
+			s.post.mockResolvedValue({});
+			await broker.call("socket.controlBundle", { id: "77", op: "pause" });
+			await broker.call("socket.controlBundle", { id: "77", op: "resume" });
+			await broker.call("socket.controlBundle", { id: "77", op: "delete", deleteFiles: true });
+			expect(s.post.mock.calls).toEqual([
+				["queue/bundles/77/priority", { priority: 0 }],
+				["queue/bundles/77/priority", { priority: -1 }],
+				["queue/bundles/77/remove", { remove_finished: true }],
+			]);
+		});
+
+		it("rejects a bad id or op before calling AirDC++", async () => {
+			const s = sockets[0];
+			s.post.mockClear();
+			await expect(broker.call("socket.controlBundle", { id: "../x", op: "pause" })).rejects.toMatchObject({ code: 422 });
+			await expect(broker.call("socket.controlBundle", { id: "77", op: "stop" })).rejects.toMatchObject({ code: 422 });
+			expect(s.post).not.toHaveBeenCalled();
+		});
+
+		it("an AirDC++ failure becomes a fixed message without the host or login", async () => {
+			const s = sockets[0];
+			s.get.mockRejectedValueOnce({ code: 401, message: "ws://admin:pw@dc.local:5600 refused" });
+			const err: any = await broker.call("socket.listBundles").catch((e) => e);
+			expect(err.message).toBe("AirDC++ request failed (401)");
+			expect(JSON.stringify(err)).not.toMatch(/pw|dc\.local/);
+		});
+
+		it("says unavailable when the watcher socket is not connected", async () => {
+			const s = sockets[0];
+			s.up = false;
+			await expect(broker.call("socket.listBundles")).rejects.toMatchObject({ code: 503, message: "AirDC++ is not connected" });
+			s.up = true;
+		});
 	});
 
 	describe("recovery", () => {

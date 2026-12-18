@@ -12,6 +12,7 @@ import AirDCPPSocket from "../shared/airdcpp.socket";
 import { airdcppConfig, resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { forwardSearchEvents } from "../utils/airdcpp.search.utils";
 import { bundleCompleted, bundleDone, comicFileIn, envMs, mapDownloadPath, parsePathMap } from "../utils/download.utils";
+import { bundleRequest, MAX_BUNDLES } from "../utils/downloads.utils";
 import { COMICS_DIRECTORY } from "../constants/directories";
 import type { Socket as IOSocket } from "socket.io";
 import { namespace } from "../moleculer.config";
@@ -58,6 +59,36 @@ export default class SocketService extends Service {
 			} as any,
 			hooks: {},
 			actions: {
+				/** The AirDC++ download queue (raw bundles) over the bundle watcher's socket. Broker only. */
+				listBundles: {
+					handler: async function (this: any) {
+						const s = this.connectedBundleSocket();
+						try {
+							return await s.get(`queue/bundles/0/${MAX_BUNDLES}`);
+						} catch (err) {
+							throw this.airdcppError(err);
+						}
+					},
+				},
+				/** Pause, resume or delete one AirDC++ bundle (see bundleRequest). Broker only. */
+				controlBundle: {
+					handler: async function (this: any, ctx: Context<{ id: string; op: string; deleteFiles?: boolean }>) {
+						const { id, op, deleteFiles } = ctx.params;
+						let req: { path: string; body: object };
+						try {
+							req = bundleRequest(id, op, deleteFiles);
+						} catch (err) {
+							throw new MoleculerError(err.message, 422, "INVALID_PARAMS");
+						}
+						const s = this.connectedBundleSocket();
+						try {
+							await s.post(req.path, req.body);
+							return { ok: true };
+						} catch (err) {
+							throw this.airdcppError(err);
+						}
+					},
+				},
 				resumeSession: async (ctx: Context<{ sessionId: string }>) => {
 					const { sessionId } = ctx.params;
 					console.log("Attempting to resume session...");
@@ -490,6 +521,17 @@ export default class SocketService extends Service {
 					} finally {
 						this.polling = false;
 					}
+				},
+				/** The bundle watcher's socket when it is logged in; else a 503 naming no host. */
+				connectedBundleSocket: function (): AirDCPPSocket {
+					const s = this.bundleSocket;
+					if (!s?.isConnected()) throw new MoleculerError("AirDC++ is not connected", 503, "AIRDCPP_UNAVAILABLE");
+					return s;
+				},
+				/** An AirDC++ request failure as a fixed message: its errors can carry the host and login. */
+				airdcppError: function (err: any) {
+					const code = typeof err?.code === "number" || typeof err?.code === "string" ? err.code : "error";
+					return new MoleculerError(`AirDC++ request failed (${code})`, 502, "AIRDCPP_FAILED");
 				},
 				fetchBundle: async function (id: string) {
 					return this.bundleSocket?.get(`queue/bundles/${id}`).catch((): null => null) ?? null;

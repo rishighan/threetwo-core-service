@@ -51,3 +51,35 @@ describe("GraphQL comic(id) of a want", () => {
 		expect(res.data?.comic).toEqual({ wanted });
 	});
 });
+
+describe("GraphQL downloads", () => {
+	afterEach(() => jest.restoreAllMocks());
+	const HASH = "c".repeat(40);
+
+	it("lists both clients joined to wants; one client down still returns the other", async () => {
+		const call = jest.fn(async (a: string) => {
+			if (a === "socket.listBundles") throw Object.assign(new Error("down"), { code: 503 });
+			return [{ hash: HASH, name: "Saga 012", state: "paused", progress: 0.2 }];
+		});
+		const want = { _id: "w1", wanted: { source: "metron", download: { kind: "torrent", id: HASH } }, canonicalMetadata: { format: { value: "issue" } } };
+		jest.spyOn(Comic, "find").mockReturnValue({ lean: async () => [want] } as any);
+		const res = await graphql({
+			schema,
+			source: `{ downloads { id client status progress comicId kind source canPause canResume canDelete } }`,
+			contextValue: { broker: { call, logger: { warn: jest.fn() } } },
+		});
+		expect(res.errors).toBeUndefined();
+		expect(res.data?.downloads).toEqual([
+			{ id: `torrent:${HASH}`, client: "TORRENT", status: "PAUSED", progress: 0.2, comicId: "w1", kind: "issue", source: "metron", canPause: false, canResume: true, canDelete: true },
+		]);
+	});
+
+	it("controlDownload routes by id; a bad id is a clear error", async () => {
+		const call = jest.fn(async () => ({ ok: true }));
+		const ok = await graphql({ schema, source: `mutation { controlDownload(id: "dcpp:7", action: DELETE, deleteFiles: true) }`, contextValue: { broker: { call } } });
+		expect(ok.data?.controlDownload).toBe(true);
+		expect(call).toHaveBeenCalledWith("socket.controlBundle", { id: "7", op: "delete", deleteFiles: true });
+		const bad = await graphql({ schema, source: `mutation { controlDownload(id: "sab:1", action: PAUSE) }`, contextValue: { broker: { call } } });
+		expect(bad.errors?.[0].message).toBe("id must be torrent:<40 or 64 hex hash> or dcpp:<bundle id>");
+	});
+});

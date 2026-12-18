@@ -22,4 +22,20 @@ describe("GraphQL typeDefs", () => {
 		expect(Object.keys((schema.getType("WantedSeriesState") as any).getFields())).toEqual(["total", "owned", "wanted", "downloading", "missing", "notWanted", "complete"]);
 		expect(String((schema.getType("WantedSeriesState") as any).getFields().complete.type)).toBe("Boolean");
 	});
+
+	it("has downloads and controlDownload with the Download contract", () => {
+		const schema = makeExecutableSchema({ typeDefs, resolvers: {} as any, resolverValidationOptions: { requireResolversToMatchSchema: "ignore" } });
+		expect(String(schema.getQueryType()!.getFields().downloads.type)).toBe("[Download!]!");
+		const control = schema.getMutationType()!.getFields().controlDownload;
+		expect(String(control.type)).toBe("Boolean!");
+		expect(control.args.map((a) => `${a.name}:${a.type}=${a.defaultValue}`)).toEqual(["id:ID!=undefined", "action:DownloadAction!=undefined", "deleteFiles:Boolean=false"]);
+		const fields = (schema.getType("Download") as any).getFields();
+		expect(Object.entries(fields).map(([n, f]: any) => `${n}:${f.type}`)).toEqual([
+			"id:ID!", "client:DownloadClient!", "name:String!", "status:DownloadStatus!", "progress:Float!",
+			"size:Float", "downloaded:Float", "speed:Float", "eta:Int",
+			"comicId:ID", "comicTitle:String", "kind:String", "source:String",
+			"canPause:Boolean!", "canResume:Boolean!", "canDelete:Boolean!",
+		]);
+		expect((schema.getType("DownloadStatus") as any).getValues().map((v: any) => v.name)).toEqual(["QUEUED", "DOWNLOADING", "PAUSED", "COMPLETED", "FAILED", "UNKNOWN"]);
+	});
 });

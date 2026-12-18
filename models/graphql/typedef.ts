@@ -514,6 +514,10 @@ export const typeDefs = gql`
 
 		# Walk a folder and return matching comic file paths
 		walkFolders(basePathToWalk: String!, extensions: [String!]): [String!]!
+
+		# Every download of qBittorrent and AirDC++, joined to its want. A client that cannot be
+		# reached is left out (the other's rows still return).
+		downloads: [Download!]!
 	}
 
 	# Mutations
@@ -585,6 +589,56 @@ export const typeDefs = gql`
 		
 			# Apply ComicVine metadata to a comic
 			applyComicVineMetadata(input: ApplyComicVineMetadataInput!): ApplyComicVineMetadataResult!
+
+		# Pause, resume or delete one download by its Download.id. deleteFiles also deletes its files.
+		controlDownload(id: ID!, action: DownloadAction!, deleteFiles: Boolean = false): Boolean!
+	}
+
+	enum DownloadClient {
+		TORRENT
+		DCPP
+	}
+
+	enum DownloadStatus {
+		QUEUED
+		DOWNLOADING
+		PAUSED
+		COMPLETED
+		FAILED
+		UNKNOWN
+	}
+
+	enum DownloadAction {
+		PAUSE
+		RESUME
+		DELETE
+	}
+
+	# One download of a client. Comic fields are null when no want recorded this download.
+	type Download {
+		# "torrent:<infoHash>" or "dcpp:<bundleId>"
+		id: ID!
+		client: DownloadClient!
+		name: String!
+		status: DownloadStatus!
+		# 0..1
+		progress: Float!
+		# bytes
+		size: Float
+		downloaded: Float
+		# bytes per second
+		speed: Float
+		# seconds left; null when unknown
+		eta: Int
+		comicId: ID
+		comicTitle: String
+		# the want's kind: issue | series | trade | arc
+		kind: String
+		# the want's source: comicvine | metron | gcd | locg
+		source: String
+		canPause: Boolean!
+		canResume: Boolean!
+		canDelete: Boolean!
 	}
 
 	# Input types

@@ -13,6 +13,7 @@
 import Comic, { MetadataSource } from "../comic.model";
 import { searchWithOverlay } from "../../utils/search.overlay";
 import { seriesStateFor } from "../../utils/series.utils";
+import { controlDownload, listDownloads } from "../../utils/downloads.utils";
 import { toGraphQLSettings } from "../../utils/settings/mask-secrets";
 import { containsInsensitive, libraryFilter, safePaginationOptions, safePredicate } from "../../utils/query.utils";
 import UserPreferences, {
@@ -37,6 +38,7 @@ export const resolvers = {
 		search: (_: any, args: any, context: any) => searchWithOverlay(context.broker, Comic, args),
 		wantedSeriesState: (_: any, { source, volumeId }: { source: string; volumeId: number }) =>
 			seriesStateFor(Comic, source, volumeId),
+		downloads: (_: any, __: any, context: any) => listDownloads(context.broker, Comic),
 
 		/**
 		 * Get a single comic by ID
@@ -924,6 +926,8 @@ export const resolvers = {
 	},
 
 	Mutation: {
+		controlDownload: (_: any, { id, action, deleteFiles }: { id: string; action: string; deleteFiles?: boolean }, context: any) =>
+			controlDownload(context.broker, id, action, deleteFiles),
 		/**
 		 * Update user preferences for metadata resolution
 		 * @async
