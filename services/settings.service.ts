@@ -131,6 +131,8 @@ export default class SettingsService extends Service {
 					params: {
 						keys: { type: "array", items: "string" },
 						withSources: { type: "boolean", optional: true },
+						// DbMixin's own `get` requires `id`; params merge, so this action must not.
+						id: { type: "any", optional: true },
 					},
 					handler: async (
 						ctx: Context<{ keys: string[]; withSources?: boolean }>
