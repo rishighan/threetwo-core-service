@@ -71,6 +71,7 @@ describe("real registry", () => {
 				(k) => `acquisition.prowlarr.${k}`
 			),
 			...["enabled", "minScore"].map((k) => `acquisition.autodownload.${k}`),
+			"acquisition.search.intervalMinutes",
 			...["protocol", "hostname", "port", "username", "password", "hubs", "userSettings"].map(
 				(k) => `acquisition.airdcpp.${k}`
 			),

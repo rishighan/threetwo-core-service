@@ -66,7 +66,7 @@ describe("WANTED_UNIQUE_INDEX", () => {
 	});
 });
 
-import { REINDEX, findCandidate, isOwned, placeUnwant, placeWant, recordDownload, recordSearch, safeLink, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
+import { REINDEX, findCandidate, isOwned, placeUnwant, placeWant, searchNewWants, recordDownload, recordSearch, safeLink, validateCandidates, validateDownload, validateWant, ownedFilter, wantSourcedMetadata, wantDoc, wantFilter } from "../../utils/wanted.utils";
 
 const req = (o: any = {}) => ({
 	source: "comicvine",
@@ -465,5 +465,38 @@ describe("findCandidate", () => {
 	it("throws, rather than guess, when two stored candidates share the id", () => {
 		const dup = { wanted: { lastSearch: { candidates: [{ id: "u", title: "A" }, { id: "u", title: "B" }] } } };
 		expect(() => findCandidate(dup, "u")).toThrow(/ambiguous/);
+	});
+});
+
+describe("searchNewWants", () => {
+	const tick = () => new Promise((r) => setImmediate(r));
+	it("calls the acquisition search with the ids", async () => {
+		const broker = { call: jest.fn().mockResolvedValue({}) };
+		searchNewWants(broker, { warn: jest.fn() }, ["a1"]);
+		await tick();
+		expect(broker.call).toHaveBeenCalledWith("autodownload.searchWantedComics", { ids: ["a1"] }, expect.objectContaining({ timeout: expect.any(Number) }));
+	});
+	it("does nothing without ids", async () => {
+		const broker = { call: jest.fn() };
+		searchNewWants(broker, { warn: jest.fn() }, []);
+		await tick();
+		expect(broker.call).not.toHaveBeenCalled();
+	});
+	it("does not throw when the service is missing or fails, and warns without credentials", async () => {
+		const logger = { warn: jest.fn() };
+		for (const call of [
+			jest.fn().mockRejectedValue(Object.assign(new Error("x"), { name: "ServiceNotFoundError" })),
+			jest.fn(() => { throw new Error("sync boom http://u:secretpw@h apiKey=SECRET"); }),
+		]) {
+			expect(() => searchNewWants({ call }, logger, ["a1"])).not.toThrow();
+		}
+		await tick();
+		expect(logger.warn).toHaveBeenCalledTimes(2);
+		expect(JSON.stringify(logger.warn.mock.calls)).toContain("ServiceNotFoundError");
+		expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/secret|SECRET|a1/i);
+	});
+	it("placeWant returns the id of a created want", async () => {
+		const m = { findOne: () => ({ lean: async () => null }), create: jest.fn().mockResolvedValue({ _id: "abc" }) };
+		expect(await placeWant(m, validateWant(req()), {})).toMatchObject({ state: "created", id: "abc" });
 	});
 });

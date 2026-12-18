@@ -138,17 +138,33 @@ export const isOwned = (doc: any): boolean => !!doc?.rawFileDetails?.filePath;
 export const REINDEX = { new: true } as const;
 
 /** Create the want unless its record exists. Never modifies an existing record. */
-export const placeWant = async (model: any, want: Want, canonical: any) => {
+export const placeWant = async (model: any, want: Want, canonical: any): Promise<{ ok: true; state: string; id?: string }> => {
 	const filters = [wantFilter(want), ownedFilter(want)].filter(Boolean);
 	const existing = await model.findOne({ $or: filters }).lean();
 	if (existing) return { ok: true, state: isOwned(existing) ? "owned" : "exists" };
+	let created: any;
 	try {
-		await model.create(wantDoc(want, canonical));
+		created = await model.create(wantDoc(want, canonical));
 	} catch (err: any) {
 		if (err.code === 11000) return { ok: true, state: "exists" }; // lost a race to the unique index
 		throw err;
 	}
-	return { ok: true, state: "created" };
+	return { ok: true, state: "created", ...(created?._id && { id: String(created._id) }) };
+};
+
+/**
+ * Fire-and-forget: ask the acquisition service to search the new wants. Never throws and never
+ * delays the caller; a missing or failing service only logs the error name (no message, params or credentials).
+ */
+export const searchNewWants = (
+	broker: { call: (action: string, params: any, opts: any) => Promise<any> },
+	logger: { warn: (msg: string) => void },
+	ids: string[]
+): void => {
+	if (!ids.length) return;
+	Promise.resolve()
+		.then(() => broker.call("autodownload.searchWantedComics", { ids }, { timeout: 120000 }))
+		.catch((err) => logger.warn(`wanted search not started: ${String(err?.name ?? "Error").slice(0, 80)}`));
 };
 
 /** A record that is still only a want: wanted, no file, no download records. */

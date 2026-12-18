@@ -75,6 +75,16 @@ export const acquisitionDefs: ISettingDef[] = [
 		max: 100,
 		apply: "live",
 	},
+	{
+		key: "acquisition.search.intervalMinutes",
+		group: "Acquisition/Auto-download",
+		label: "Wanted search interval (minutes)",
+		help: "How often wanted comics are searched for candidates. 0 turns the periodic search off.",
+		type: "number",
+		default: 60,
+		min: 0,
+		apply: "live",
+	},
 	...connection("acquisition.airdcpp", "Acquisition/AirDC++", 5600, "userpass"),
 	{
 		key: "acquisition.airdcpp.hubs",

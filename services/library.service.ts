@@ -45,7 +45,7 @@ import Comic from "../models/comic.model";
 import UserPreferences from "../models/userpreferences.model";
 import { buildCanonicalMetadata, convertPreferences } from "../utils/metadata.resolution.utils";
 import { expandSeries, validateExpansion } from "../utils/series.utils";
-import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, validateCandidates, validateDownload, validateOutcome, validateWant, wantFilter, wantSourcedMetadata } from "../utils/wanted.utils";
+import { findCandidate, placeUnwant, placeWant, recordDownload, recordSearch, searchNewWants, validateCandidates, validateDownload, validateOutcome, validateWant, wantFilter, wantSourcedMetadata } from "../utils/wanted.utils";
 import { walkFolder, getSizeOfDirectory } from "../utils/file.utils";
 import { extractFromArchive } from "../utils/uncompression.utils";
 import { refineQuery } from "filename-parser";
@@ -653,7 +653,9 @@ export default class ImportService extends Service {
 						}
 						const prefs = (await UserPreferences.findOne({ userId: "default" })) ?? new UserPreferences();
 						const canonical = buildCanonicalMetadata(wantSourcedMetadata(want), convertPreferences(prefs));
-						return placeWant(Comic, want, canonical);
+						const placed = await placeWant(Comic, want, canonical);
+						searchNewWants(this.broker, this.logger, placed.id ? [placed.id] : []);
+						return placed;
 					},
 				},
 				/**
