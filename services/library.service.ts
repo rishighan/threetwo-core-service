@@ -72,6 +72,9 @@ import { resolveAirDCPPHost } from "../utils/airdcpp.host";
 import { importComicViaGraphQL } from "../utils/import.graphql.utils";
 import { getImportStatistics as getImportStats } from "../utils/import.utils";
 
+/** The word the Settings "Flush DB" button must send, so a stray request cannot wipe the library. */
+export const FLUSH_CONFIRM = "flush-library";
+
 console.log(`MONGO -> ${process.env.MONGO_URI}`);
 
 /**
@@ -1810,9 +1813,10 @@ export default class ImportService extends Service {
 				 * `search.deleteElasticSearchIndices`.
 				 */
 				flushDB: {
-					// Destructive: broker-only, never on the gateway.
+					// Destructive: on the gateway only for the Settings button, which must send the confirmation word.
+					rest: "POST /flushDb",
 					visibility: "public",
-					params: {},
+					params: { confirm: { type: "equal", value: FLUSH_CONFIRM } },
 					handler: async (ctx: Context<{}>) => {
 						// Clear any stale import sessions so subsequent imports are not blocked
 						await ctx.broker.call("importstate.clearActiveSessions", {});

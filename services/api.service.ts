@@ -10,7 +10,7 @@ import { isAllowedOrigin } from "../utils/cors.utils";
 /**
  * The only actions reachable over REST at /api: the ones the threetwo frontend
  * calls. Sibling services use the broker, not the gateway. Destructive or
- * internal actions (library.flushDB, search.deleteElasticSearchIndices,
+ * internal actions (search.deleteElasticSearchIndices,
  * jobqueue.*, library imports/reconcile, settings.get, ...) are left out.
  */
 export const API_WHITELIST = [
@@ -26,6 +26,8 @@ export const API_WHITELIST = [
   "library.markWanted",
   "library.unmarkWanted",
   "library.pickWantedCandidate",
+  // Destructive, but the Settings > System button calls it: the action itself requires FLUSH_CONFIRM in the body.
+  "library.flushDB",
   "search.issue",
   "settings.registry",
   "settings.values",

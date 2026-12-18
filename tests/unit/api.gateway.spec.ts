@@ -8,7 +8,6 @@ describe("API gateway whitelist", () => {
 	});
 
 	it.each([
-		"library.flushDB",
 		"search.deleteElasticSearchIndices",
 		"search.searchComic",
 		"jobqueue.enqueue",
@@ -35,6 +34,7 @@ describe("API gateway whitelist", () => {
 				"library.markWanted",
 				"library.unmarkWanted",
 				"library.pickWantedCandidate",
+				"library.flushDB",
 				"search.issue",
 				"settings.patch",
 				"imagetransformation.analyze",
