@@ -1815,7 +1815,7 @@ export default class ImportService extends Service {
 				flushDB: {
 					// Destructive: on the gateway only for the Settings button, which must send the confirmation word.
 					rest: "POST /flushDb",
-					visibility: "public",
+					visibility: "published", // "public" hides an action from the gateway
 					params: { confirm: { type: "equal", value: FLUSH_CONFIRM } },
 					handler: async (ctx: Context<{}>) => {
 						// Clear any stale import sessions so subsequent imports are not blocked
